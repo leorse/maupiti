@@ -10,10 +10,63 @@ Chaque étape produit un résultat vérifiable avant de passer à la suivante.
 | 3 | Décodage des données Atari et comparaison PC / Atari | **fait** : images, textes, polices, sons numérisés, musique (pilote son et formats, docs/architecture.md §12) |
 | 4 | Compréhension de la logique du jeu | **en cours** : architecture, API moteur, démarrage, interrogatoires complets (matrices, « Argumenter », objets : 445/450 répliques attribuées) ; reste la décompilation du reste de la logique Pascal (déplacements, objets, événements, fins) |
 | 5 | Squelette du moteur C++20 / SDL | **fait** (visionneuse : lieux, éclairages, cadre, textes) |
-| 6 | Reprogrammation du jeu, morceau par morceau | **en cours** : moteur hybride (logique PC d'origine exécutée par un 8086 intégré, validé sur 219 852 appels ; services graphiques en cours, docs/architecture.md §14) ; démarrage (titre + musique, nouvelle partie, cabine, panneau, horloge, musique du lieu) ; visionneuse devenue navigateur de médias (F1 lieux, F2 musiques, F3 bruitages, F4 sons numérisés, F5 sprites, F6 personnages, F7 objets, F8 documents) |
-| 7 | Son : **musique et bruitages Atari** (demande explicite), nouvelles voix | **musique Atari jouée par le moteur** (pilote d'origine émulé : Musashi + MFP + YM), juke-box F2/F3 ; voix des personnages lues par le moteur (OGG, Qwen « stable ») ; sons numérisés décodés (F4) ; reste : bruitages en situation (déclenchés par la logique) |
+| 6 | Reprogrammation du jeu, morceau par morceau | **en cours, jouable** : moteur hybride (logique PC d'origine exécutée par un 8086 intégré) ; la plupart des services graphiques écrits avec les graphismes Atari ; reste animations, transitions, police Atari (voir « État de l'adaptation ») |
+| 7 | Son : **musique et bruitages Atari** (demande explicite), nouvelles voix | **en cours** : pilote son Atari émulé ; ambiances des lieux, séquences horaires, jingles, bruitage de fouille déclenchés comme le moteur Atari ; voix des personnages (OGG) ; reste quelques services son et le rythme des ambiances (lié aux animations) |
 | 8 | Finitions (options, sous-titres, filtres) | à faire |
 | 9 | Distribution (exe + assistant d'extraction) | à faire |
+
+## État de l'adaptation (13 décembre 2026)
+
+Le moteur (`engine/build/maupiti.exe`) lance une nouvelle partie et se joue. La logique est celle du jeu PC
+d'origine, exécutée telle quelle ; le moteur réécrit les services de `maup.exe` (affichage, son, souris) avec
+les graphismes et les sons de la version Atari ST. Détail des services : `docs/architecture.md` §14.
+
+### Fait
+* **Affichage**
+  * Écran de travail et écran affiché séparés, comme `maup.exe` : seuls les rectangles recopiés apparaissent.
+  * Décors Atari, objets du décor (tiroir ouvert…), interface, objets, documents. Une image PC est remplacée par
+    l'image de même rang dans l'archive Atari équivalente (`map.bin`).
+  * Menus, panneaux (« Ca gaze » avec le pourcentage d'indices), barre de texte centrée, horloge.
+  * Palettes selon l'heure (jour, soir, nuit) ; palette propre de chaque document (lettre, journal).
+  * Couleurs passées par la logique converties de l'ordre VGA de `maup.exe` vers l'ordre Atari.
+* **Scènes**
+  * Fouille, lecture de documents, déplacements.
+  * Interrogatoire : décor grisé, portrait, menus de questions.
+  * Filature : carte de l'île, portraits, marqueurs qui avancent, temps qui passe.
+* **Son** : pilote son Atari d'origine émulé (68000 + MFP + YM2149), commandé comme le moteur Atari.
+  * Arrivée dans un lieu : jeu de sons du lieu, ambiance (piste d'animation), échantillon d'entrée.
+  * Séquence de la banque du lieu selon l'heure (vagues et grincements de la cabine…).
+  * Bruitages aux heures marquantes, bruitages d'ambiance au hasard.
+  * Jingle (lettre…), coupé au retour au décor.
+  * Bruitage de fouille 67 ou 68, coupé à la fin de la fouille.
+  * Bruitages de la carte de filature.
+* **Voix** : 450 répliques identifiées ; 445 attribuées à leur personnage ; une voix par personnage (OGG, Qwen « stable »),
+  générées dans `voix/`.
+* **Sauvegarde et reprise** d'une partie.
+
+### À faire
+* **Animations des décors** (ventilateur, vagues…). Elles sont décodées, mais seule la première image s'affiche.
+  Sur Atari, elles déclenchent aussi les bruitages d'ambiance à chaque cycle ; pour l'instant, chaque piste ne
+  joue qu'une fois à l'entrée dans le lieu.
+* **Animation des personnages** en interrogatoire (bouche, yeux), synchronisée avec les voix.
+* **Transitions** : fondus et effets d'apparition (service 18, modes 2 et 3) affichés d'un coup ; tremblement d'écran
+  (16) et loupe ×2 (20) approximatifs.
+* **Pauses de la logique** (services 49 et 51) ignorées : certaines séquences défilent trop vite.
+* **Texte à l'écran**
+  * La police PC est utilisée partout. L'Atari a la sienne, plus étroite, d'où des textes qui débordent.
+  * Journal : mise en page et couleur du texte (police propre au journal, sans doute archive 21, entrées 6 et 7).
+  * Chevauchement dans le menu des questions.
+* **Son**
+  * Services PC 43, 44 et 50 non écrits.
+  * Bruitages des autres événements à faire correspondre avec ceux du programme Atari (archive 6).
+  * Les bruitages ajoutés restent à vérifier à l'oreille.
+* **Vérifications**
+  * Graphismes Atari de tous les objets et documents.
+  * 5 répliques sans personnage.
+  * Une partie complète, jusqu'aux fins.
+* **Étape 8** : options, sous-titres, filtres d'affichage.
+* **Étape 9** : extraction des données au premier lancement (aujourd'hui le moteur lit `out/pack`), exécutable
+  distribuable.
 
 ## Étape 1 — résultat
 * `tools/extract_atari.py` : 603 entrées extraites (set1), 317/317 pistes saines.
