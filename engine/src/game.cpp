@@ -603,6 +603,19 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
         const int count = arg(16), x = arg(20), y = arg(18), right = std::max(0, arg(22));
         const int style = arg(12) ? 1 : 0;
         const uint8_t color = static_cast<uint8_t>(arg(24) & 15);
+        if (ptr(w, 6) == 0xFFFFF) {                 // sans table de textes : le nombre w8:w9 (argent du joueur)
+            std::vector<uint8_t> digits;
+            for (const char c : std::to_string((static_cast<uint32_t>(w[9]) << 16) | w[8]))
+                digits.push_back(static_cast<uint8_t>(0x35 + (c - '0')));             // glyphes '0'…'9'
+            const Font& f = text_font();
+            int tw = 0;
+            for (uint8_t g : digits)
+                if (g <= f.glyphs.size()) tw += f.glyphs[g - 1].advance;
+            const int tile = static_cast<int>((ticks_ + static_cast<uint32_t>(x + y)) & 7);
+            menu_bar(x, y, tw, style, tile);
+            glyph_text(digits, x + 0x0A, y + 2, 320, 0, color, 8);
+            return 0;
+        }
         for (int k = 0; k < count; ++k) {
             const int id = text_base(ptr(w, 6)) + cpu.rb(list + 1 + 2 * k) - 1;
             const int tw = text_width(id, 8);
@@ -892,9 +905,21 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
             for (auto& m : markers_) m.shown = false;
             draw_image(r.image, 0, 0);
             start_anims(r);                         // zones animées du décor Atari (vides dans l'image)
-            if (std::getenv("MAUPITI_DEBUG"))
+            if (std::getenv("MAUPITI_DEBUG")) {
                 std::fprintf(stderr, "svc24 ressource %d -> lieu %d (%dx%d en %d,%d)\n", id, room + 1, r.image.width,
                              r.image.height, r.image.x, r.image.y);
+                if (const uint32_t sp = ptr(w, 2)) {    // sprites PC du décor : emplacement de chaque image
+                    uint32_t a = sp;
+                    for (int k = 0; k < 40; ++k) {
+                        std::vector<uint8_t> s(cpu.mem.begin() + a, cpu.mem.begin() + std::min<uint32_t>(a + 65000, x86::Cpu::kMemSize));
+                        size_t sz = 0;
+                        try { sz = image_size(s); } catch (const std::exception&) {}
+                        if (!sz || s[0] > 1 || !s[1]) break;
+                        std::fprintf(stderr, "  sprite PC %d en %05X (+%X) taille %zu\n", k, a, a - sp, sz);
+                        a += static_cast<uint32_t>(sz);
+                    }
+                }
+            }
             current_room_ = room;
             current_room_res_ = id;
             music_context_ = id;

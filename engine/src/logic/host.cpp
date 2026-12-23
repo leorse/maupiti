@@ -39,7 +39,9 @@ Host::Host(const std::filesystem::path& dir) : dir_(dir) {
     // ressources de maup.exe (segment de données 0xA42 : chargeur 0x3F9F)
     constexpr size_t base = 0xA420;
     int group = 1, rank = 0;
-    for (int k = 0; k < 68; ++k) {
+    // six groupes terminés chacun par FFFF ; la suite (zéros, noms des fichiers G1.CON…) n'en fait pas partie :
+    // la lire écrasait l'emplacement de la ressource 0 (le bar-cuisine, dont les sprites n'étaient pas chargés)
+    for (int k = 0; k < 68 && group <= 6; ++k) {
         const uint16_t v = le16(maup, base + 0xA44 + 2 * k);
         if (v == 0xFFFF) { ++group; rank = 0; }
         else res_where_[v] = {group, rank++};
