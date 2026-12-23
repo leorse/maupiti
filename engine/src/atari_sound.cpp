@@ -161,11 +161,9 @@ void AtariSound::room(int bank, int room_archive) {
     cmd.push_back({"duree", 0x13C, 0x41});
     if (tracks) cmd.push_back({"ambiance", 0x158, kAmbience});
     cmd.push_back({"fin", 0x154, 0});
-    for (int k = 0; k < tracks && k < 6; ++k) cmd.push_back({"piste", 0x138, static_cast<unsigned>(k)});
     queue_.push_back(std::move(cmd));
-    // pas de relance automatique : en jeu, chaque animation du lieu redéclenche sa piste à chaque cycle ;
-    // tant que les animations ne tournent pas, la relancer dès sa fin fait des boucles courtes qui s'empilent
-    ambience_tracks_ = 0;
+    // $158 ne démarre aucune piste : chacune est jouée par l'animation du lieu qui la déclenche ($138, sans
+    // effet si la piste joue encore), voir Game::anim_step
 }
 
 void AtariSound::ambience(int room_archive) {

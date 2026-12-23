@@ -46,8 +46,17 @@ int render_atari_wav(const std::filesystem::path& sound_dir, const std::string& 
     constexpr int kRate = 44100;
     std::vector<int16_t> pcm(static_cast<size_t>(seconds * kRate));
     const auto t0 = std::chrono::steady_clock::now();
-    for (size_t pos = 0; pos < pcm.size(); pos += 1024)
+    // décor : l'animation du lieu redéclenche sa piste d'ambiance tous les 5 pas de 20 ms ($138, sans effet tant
+    // qu'elle joue) ; ici la piste 0, comme le ventilateur de la cabine
+    const bool anim = !what.empty() && what[0] == 'r';
+    size_t next_anim = 0;
+    for (size_t pos = 0; pos < pcm.size(); pos += 1024) {
+        if (anim && pos >= next_anim) {
+            snd.call(0x138, 0);
+            next_anim += kRate / 10;
+        }
         snd.render(pcm.data() + pos, static_cast<int>(std::min<size_t>(1024, pcm.size() - pos)), kRate);
+    }
     const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     write_wav(out, pcm, kRate);
     std::printf("%s : %.0f s de son en %.2f s (%.0f fois le temps réel)\n", out.string().c_str(), seconds, dt,

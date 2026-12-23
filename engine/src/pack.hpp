@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -12,6 +13,28 @@
 namespace maupiti {
 
 using Palette = std::array<uint16_t, 16>;   // mots ST 0x0RGB
+
+// Animation Atari d'un lieu (moteur $128C8 / $12CDE, docs/architecture.md §13). Le programme est une suite
+// d'entrées (table d'images, délai entre deux images, pause après la table, répétitions) découpée en segments
+// par des marqueurs ; chaque valeur de table = décalage dans l'espace de travail ((v & 0xFFF0) / 2 octets,
+// 160 octets par ligne), ses 4 bits bas = piste d'ambiance + 1 à déclencher ($138).
+struct Anim {
+    struct Entry {
+        int table = -1;                      // indice dans `tables` ; -1 = marqueur de fin de segment (FFFE)
+        int delay = 0, pause = 0, repeat = 0;
+    };
+    std::vector<Entry> program;
+    std::vector<uint16_t> tables;
+    int x = 0, y = 0, width = 0, height = 0; // position et taille à l'écran
+    const Image* work = nullptr;             // espace de travail (320 pixels de large), dans Room::workspaces
+    // pixel (x, y) de l'image de décalage `v` (valeur de table)
+    uint8_t pixel(unsigned v, int x, int y) const {
+        const unsigned b = (v & 0xFFF0) >> 1;
+        const int wx = static_cast<int>(b % 160) / 8 * 16 + x, wy = static_cast<int>(b / 160) + y;
+        if (!work || wx >= work->width || wy >= work->height) return 0;
+        return work->pixels[static_cast<size_t>(wy) * work->width + wx];
+    }
+};
 
 struct Room {
     int id = 0;
@@ -22,8 +45,12 @@ struct Room {
     std::vector<Image> sprites;
     std::vector<Image> patches;              // zones réservées Atari remplies avec le décor PC (rooms/NN_patch.bin)
     // animations du lieu (entrée 3 de l'archive Atari, pack/atari) : pour chacune, ses images, déjà placées
+    // (visionneuse)
     std::vector<std::vector<Image>> anims;
+    std::vector<Anim> programs;              // les mêmes avec leur programme, exécuté par le jeu
+    std::vector<std::unique_ptr<Image>> workspaces;
 };
+
 
 struct Glyph {
     int x = 0, w = 0, advance = 0;

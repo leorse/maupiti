@@ -191,8 +191,8 @@ def main(argv):
     with open(os.path.join(snd, "map.bin"), "wb") as f:
         f.write(bytes(tables.archive_map))
     import shutil
-    for arc in (0, 2, 3, 4, 5, 10, 11, 12, 13, 14, 15, 18, 19, 20, 21, 22, 54, 55, 60, 61, 62, 63, 64,
-                *range(24, 53)):   # son, médias, lieux (ambiance sonore : entrée 2 ; animations : entrée 3)
+    for arc in (0, 1, 2, 3, 4, 5, 10, 11, 12, 13, 14, 15, 18, 19, 20, 21, 22, 54, 55, 60, 61, 62, 63, 64,
+                *range(24, 53)):   # son, polices (0, 1), médias, lieux (ambiance : entrée 2 ; animations : 3)
         src = os.path.join(atari, f"arc{arc:02d}")
         if os.path.isdir(src):
             shutil.copytree(src, os.path.join(snd, f"arc{arc:02d}"), dirs_exist_ok=True)

@@ -302,7 +302,9 @@ sonore**, **3 animations et zones**. Chargement : archive 0, `$12470`-`$125EA`.
 l'adresse au pilote son (`$FA8C` → vecteur `$158`) au changement de lieu, après la banque musicale (`$15C`) et
 `$13C` ; format d'une banque musicale (en-tête, 4e octet = nombre de pistes). Chaque piste est démarrée par
 `$138` (n° de piste, canaux `$37D0`+) : le système d'animation (`$12D62` → `$BC8A`) déclenche le bruitage de
-chaque animation à chaque cycle. Juke-box : F3, « Ambiance - lieu N » (pistes redéclenchées en boucle).
+chaque animation à chaque cycle. `$158` ne démarre aucune piste (il les marque libres), et `$138` est sans effet
+tant que la piste joue : seule l'animation la fait entendre. Juke-box : F3, « Ambiance - lieu N » (pistes
+redéclenchées en boucle).
 
 **Entrée 3** : table de décalages (mots, fin 0 ; relatifs au début - 2), puis enregistrements typés (`$1262E`) :
 type `$0E` → deux tables du moteur ; types 0/4/8/12 → `$128BA`. **Type 0 = animation** (`$128C8`) :
@@ -320,6 +322,26 @@ sa position : un emplacement couvert par la bande est une image de l'animation, 
 fond. La visionneuse (F1, touche N ; F5) fait défiler les images couvertes par la bande, à 10 images/s ; l'ordre
 et les durées exacts (programme) restent à exécuter comme le jeu (étape 6). Exemple : cabine (archive 49),
 ventilateur mural en (224,47), 32×30, 4 images. Prototype Python : `tools/maupiti/atari/anims.py`.
+
+**Exécution (2026-12-23)**, `$128C8` (initialisation) et `$12CDE` (une étape par animation à chaque trame, dans
+l'interruption timer B, 50 Hz) :
+
+* Le premier mot de chaque entrée du programme pointe sa table **dans la copie** faite par le jeu : les entrées y
+  occupent 10 octets (pointeur long + 3 mots), suivies d'un long FFFFFFFF puis des tables ; table = décalage
+  depuis le début des entrées copiées. Les 3 mots : délai entre deux images, pause après la table, répétitions.
+* Étape : délai - 1 ; à 0, affiche l'image de la valeur courante, passe à la suivante et recharge le délai (sauf
+  en fin de table). Sous 0 : pause - 1 ; à 0, répétitions - 1 ; si ≥ 0, la table recommence ; sinon entrée
+  suivante. Un marqueur FFFE (fin de segment) ou FFFF renvoie à l'entrée 1.
+* Valeur de table : (v & 0xFFF0) / 2 = décalage en octets dans l'espace de travail ; **v & 15 = piste
+  d'ambiance + 1** à déclencher (`$BC8A` → `$138`). Cabine : [0001 0020 0040 0060], délai 1 : cycle de 5 trames,
+  piste 0 relancée toutes les 100 ms.
+* Segments : `$10F56` (animation d0, segment d1) saute d1 marqueurs FFFE ; appelé par le programme sur événement.
+* Affichage initial (`$12816`) : première valeur de la table de l'entrée 0.
+
+Moteur : `Pack` garde programmes, tables et espace de travail (`Anim`, pack.hpp) ; `Game::anim_step` reproduit
+l'étape. L'écran de travail garde l'image de départ ; l'image courante est superposée au rendu par bloc de 16
+pixels, là où l'écran montre encore l'image de départ (pas sous un menu). Le bruitage n'est déclenché que si
+l'animation se voit (pas sous la carte ou une lettre, dont la musique a remplacé la banque du lieu). Les animations sont limitées au rectangle du décor (sur l'Atari, le masque `$12EF2` protège l'interface : la mer de l'embarcadère, 80 pixels de large en x 192, déborderait sur le cadre).
 
 ## 14. Moteur hybride : la logique PC exécutée par le moteur (2026-11-22)
 
@@ -359,7 +381,7 @@ désassemblage : `out/re/maup_services.asm`.
 |---|---|
 | 1, 6 | emplacement du n-ième élément d'une table de tailles (octets / mots BE) : descripteur de 4 / 8 octets (rendu à une adresse libre) |
 | 2 | liste de textes (menus), `0493:1108` : n° = octets à `w14:w15`+1 (pas de 2), relatifs au groupe de `w6:w7` ; nombre `w16`, x `w20`, y `w18`, couleur `w24`, style `w12` ; les `w22` premiers alignés à droite (finissent en x), les suivants à partir de x ; lignes de 12 px faites de **tuiles 16×12** (bords tirés parmi 8, milieux en x 128, couleur 2 transparente) prises dans la planche copiée par le service 23 (64 premières lignes de l'écran) ; texte 2 px plus bas |
-| 9 | texte : longs n°, ?, centré, couleur, hauteur, largeur, y, x, police, tampon, table, **entrée de groupe** (p11), … ; n° global = (p11 - table des longueurs) / 2 + n° - 1 (répliques : 1138) ; retour à la ligne de `0493:0FC6` : somme des avances, au-delà de la largeur le dernier espace devient un saut de ligne et la somme repart de 0 |
+| 9 | texte : longs n°, ?, centré, couleur, hauteur, largeur, y, x, police, tampon, table, **entrée de groupe** (p11), … ; n° global = (p11 - table des longueurs) / 2 + n° - 1 (répliques : 1138) ; retour à la ligne de `0493:0FC6` : somme des avances, au-delà de la largeur le dernier espace devient un saut de ligne et la somme repart de 0 ; **moteur : mise en page Atari** (`$13B4E`) : coupure dès que la somme des avances atteint la largeur, au dernier espace, la ligne suivante étant remesurée depuis l'espace (la règle de `maup.exe`, qui repart de 0, laisse déborder les lignes) ; alignement w4 : > 0 centré (`(largeur - ligne) / 2`), < 0 justifié, 0 à gauche ; polices : celles de l'Atari (« Maup », archives 0 et 1) sont identiques à `font7`/`font8` de `maup.exe`, mais **l'Atari n'utilise que celle de 7 lignes** (`$13F70` = `$11202`, jamais changé) ; la hauteur passée (8, 9) n'est que l'espacement des lignes (`$13F50`). Vérifié : journal de la penderie et menu des questions identiques à l'Atari (Steem) |
 | 12, 22, 37 | curseur : forme, cacher, montrer (le moteur montre le curseur du système) |
 | 13 | rectangle plein couleur 0 (y2, x2, y1, x1) ; tampon nul = recopie à l'écran |
 | 14 | image Lankhor à `w6:w7` (calculée par la logique avec le service 6), décalage **x = `w4`, y = `w2`** (décodeur 0493:0000 : positions des morceaux +4/+6 augmentées de [bp+0xC]/[bp+0xE]) ; si la dernière ressource chargée est 0x21 (documents) et que l'image a sa palette (octet 0 ≠ 1), celle-ci est recopiée dans la palette courante de la logique (appliquée ensuite par le service 18) ; `w10:w11` non nul : recopie du rectangle à l'écran (routine du service 34). Sprites du décor (bloc 1 de la ressource du lieu) : mêmes images, même ordre et mêmes positions que les sprites Atari (entrée 1 de l'archive du lieu) ; le moteur dessine le sprite Atari de même rang (rang retrouvé en parcourant le bloc PC avec `image_size`) |
@@ -372,10 +394,10 @@ désassemblage : `out/re/maup_services.asm`.
 | 18 | transition d'écran (7 modes, `07AB:0008`) ; applique la palette courante de la logique (16 mots ST à `w12:w13`) ; effet non reproduit (immédiat) |
 | 26 | écran d'interrogatoire (ressource 0x22) : bloc 0 = fond, bloc 3 × personnage + 1 = buste (décalage 0x1C, -1), + 3 = morceau ; personnage `w8` ; le moteur dessine **l'archive Atari 15** (même structure) |
 | 30 | (suite) la voix d'origine est **bloquante** : la logique attend la fin de la réplique (texte affiché), au moins 60 ms par caractère |
-| 42 | palette selon l'heure (`02DB:1A13`) : t = (w6 / 2) mod 24 ; 8-18 h A, 6-8 h et 18-20 h B, nuit C ; copiée dans la palette courante de la logique (`w2:w3`) |
+| 42 | palette selon l'heure (`02DB:1A13`), w4 = lieu + 1, w6 = heures depuis le 30.01 à 12 h. **Moteur : règle Atari** (`$D14A` → `$D232`), par pas de 5 minutes (minutes : `[0x16A]`) : palette C (celle de l'image, `$D3C4`) le jour, A (`$D3E4`) au crépuscule, B (`$D404`) la nuit ; mélanges `(p1 × (8 − k) + p2 × k) / 8` par composante. Extérieurs : nuit avant 5 h, B→A 5 h-6 h 20, A→C 6 h 20-7 h 35, jour jusqu'à 19 h 05, C→A jusqu'à 19 h 45, A→B jusqu'à 22 h 10. Intérieurs (`$D210`[lieu] ≠ 0, à partir de 7 h 35) : jour jusqu'à 21 h, C→A jusqu'à 22 h 20, A→B jusqu'à 22 h 55. (`maup.exe` : 8-18 h A, 6-8 h et 18-20 h B, nuit C — faux pour l'Atari) |
 | 27 | carte de l'île (filature, `0159:0FF3`) : ressource 0x23 chargée à `w2:w3`, bloc 0 = carte (sa palette va dans les trois palettes A, B, C), bloc `w4`+1 = portrait de la personne suivie au décalage (-82, -26) ; rend DX:AX = 0x00C4:0x000B. Équivalent Atari : archive 14 (entrée 0 = carte, mêmes rangs) |
 | 17 | marqueurs de la carte (`02DB:0B16`) : formes 7 et 8 du curseur (planche, (128,36) et (176,36), 16×12), dessinées à l'écran ; marqueur `w10` (0/1), `w8` ≠ 0 : l'effacer ; cible (x `w2`, y `w0`), départ (x `w6`, y `w4`) ou, si `w4` = -1, l'ancienne cible ; quand les deux ont une cible, ils s'y déplacent d'un point par pas (`[0x63D]` = 1) et la logique attend |
-| 41 | changement d'heure (`02DB:18AF`) : palette A, B ou C de l'écran courant selon (`w2` / 2) mod 24, avec fondu ; `maup.exe` garde les trois palettes en `0x79E`/`0x7BE`/`0x7DE` (remplies par le décor, ou par la carte) |
+| 41 | changement d'heure (`02DB:18AF`) : palette A, B ou C de l'écran courant selon (`w2` / 2) mod 24, avec fondu ; `maup.exe` garde les trois palettes en `0x79E`/`0x7BE`/`0x7DE` (remplies par le décor, ou par la carte) ; moteur : même règle Atari que le service 42 |
 | 29 | recopie d'un rectangle de l'écran de travail à l'écran (y2, x2, y1, x1 ; `[0xDC]:[0xDE]` = mémoire vidéo) |
 | 34 | recoloriage d'un rectangle (x1 `w4`, y1 `w6`, x2 `w8`, y2 `w10`) par une table de 16 octets (`w12:w13`) ; maup.exe l'encadre d'une inversion des 4 bits (ordre VGA), nos indices Atari prennent la table telle quelle. Avant l'interrogatoire : le décor passe en gris et se voit à travers le fond (archive 15, non opaque) |
 | 8 | point 2×2 (couleur `w0`, y `w2`, x `w4`) |

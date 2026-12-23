@@ -65,6 +65,12 @@ void Game::update(uint32_t elapsed_ms) {
     if (!ok_) return;
     tick_acc_ += static_cast<double>(elapsed_ms) * time_scale;
     while (tick_acc_ >= kTickMs) { tick_acc_ -= kTickMs; host_.tick(); ++ticks_; }
+    // animations du décor : une étape par trame de l'Atari (50 Hz), même quand la logique attend
+    anim_acc_ += elapsed_ms;
+    if (anim_acc_ > 500) anim_acc_ = 500;
+    for (; anim_acc_ >= 20; anim_acc_ -= 20)
+        for (auto& run : anims_)
+            if (anim_step(run)) changed_ = true;
     // vitesse d'un PC de l'époque (environ 4 millions d'instructions par seconde) : la logique compte aussi
     // sur la durée de ses boucles
     clock_ms_ += elapsed_ms;
@@ -105,6 +111,19 @@ const Game::Loaded* Game::loaded_at(uint32_t addr, uint32_t* base) const {
 void Game::render(Screen& scr) const {
     auto& px = const_cast<std::vector<uint32_t>&>(scr.pixels());
     for (size_t i = 0; i < screen_.size(); ++i) px[i] = st_to_argb(pal_[screen_[i] & 15]);
+    // animations du décor : par bloc de 16 pixels d'une ligne, seulement si l'écran y montre l'image de départ
+    for (const auto& run : anims_) {
+        const Anim& a = *run.a;
+        for (int y = 0; y < a.height; ++y)
+            for (int bx = 0; bx < a.width; bx += 16) {
+                if (!anim_block_shown(run, y, bx)) continue;
+                for (int x = bx; x < bx + 16; ++x) {
+                    const int X = a.x + x, Y = a.y + y;
+                    if (X < run.clip[0] || X >= run.clip[2] || Y < run.clip[1] || Y >= run.clip[3]) continue;
+                    px[static_cast<size_t>(Y) * kScreenW + X] = st_to_argb(pal_[a.pixel(run.frame, x, y) & 15]);
+                }
+            }
+    }
     for (size_t k = 0; k < markers_.size(); ++k) {  // formes 7 et 8 de la planche (128,36) et (176,36), 16x12
         const Marker& m = markers_[k];
         if (!m.shown) continue;
@@ -186,6 +205,101 @@ const Image* Game::atari_equivalent(uint32_t desc, const Image& pc) {
     return &at;
 }
 
+void Game::start_anims(const Room& r) {
+    // $128C8 puis $12816 : chaque animation commence sur la première image de la table de sa première entrée
+    for (const Anim& a : r.programs) {
+        if (a.program.empty() || a.program[0].table < 0 || !a.work) continue;
+        AnimRun run;
+        run.a = &a;
+        run.loop = a.program.size() > 1 && a.program[1].table >= 0 ? 1 : 0;
+        anim_load(run, 0);
+        run.frame = a.tables[static_cast<size_t>(run.table)];
+        // sur l'Atari, le masque de l'écran ($12EF2) protège l'interface : l'animation reste dans le décor
+        run.clip[0] = r.image.x;
+        run.clip[1] = r.image.y;
+        run.clip[2] = r.image.x + r.image.width;
+        run.clip[3] = r.image.y + r.image.height;
+        run.base.resize(static_cast<size_t>(a.width) * a.height);
+        for (int y = 0; y < a.height; ++y)
+            for (int x = 0; x < a.width; ++x) {
+                const uint8_t v = a.pixel(run.frame, x, y);
+                run.base[static_cast<size_t>(y) * a.width + x] = v;
+                const int X = a.x + x, Y = a.y + y;
+                if (X >= run.clip[0] && X < run.clip[2] && Y >= run.clip[1] && Y < run.clip[3]) plot(X, Y, v);
+            }
+        if (std::getenv("MAUPITI_DEBUG")) {
+            std::fprintf(stderr, "animation (%d,%d) %dx%d, tables", a.x, a.y, a.width, a.height);
+            for (uint16_t t : a.tables) std::fprintf(stderr, " %04x", t);
+            std::fprintf(stderr, "\n  programme");
+            for (const auto& e : a.program) std::fprintf(stderr, " [%d %d %d %d]", e.table, e.delay, e.pause, e.repeat);
+            std::fprintf(stderr, "\n");
+        }
+        anims_.push_back(std::move(run));
+    }
+    changed_ = true;
+}
+
+bool Game::anim_block_shown(const AnimRun& run, int y, int bx) const {
+    const Anim& a = *run.a;
+    bool any = false;                               // au moins un pixel dans le décor
+    for (int x = bx; x < bx + 16; ++x) {
+        const int X = a.x + x, Y = a.y + y;
+        if (X >= kScreenW || Y >= kScreenH || x >= a.width) return false;
+        if (X < run.clip[0] || X >= run.clip[2] || Y < run.clip[1] || Y >= run.clip[3]) continue;   // hors décor
+        any = true;
+        if (screen_[static_cast<size_t>(Y) * kScreenW + X] != run.base[static_cast<size_t>(y) * a.width + x])
+            return false;
+    }
+    return any;
+}
+
+void Game::anim_load(AnimRun& run, size_t entry) {
+    const Anim::Entry& e = run.a->program[entry];
+    run.entry = entry;
+    run.table = run.cur = std::max(e.table, 0);
+    run.c1 = run.r1 = e.delay;
+    run.c2 = run.r2 = e.pause;
+    run.c3 = run.r3 = e.repeat;
+}
+
+bool Game::anim_step(AnimRun& run) {
+    // Atari $12CDE : délai entre deux images, puis pause après la table, puis répétitions, puis entrée suivante
+    // (en fin de segment : retour à l'entrée 1)
+    const Anim& a = *run.a;
+    if (--run.c1 > 0) return false;
+    if (run.c1 == 0) {
+        if (run.cur >= static_cast<int>(a.tables.size())) return false;
+        const unsigned v = a.tables[static_cast<size_t>(run.cur)];
+        // $BC8A : bruitage de l'animation, seulement si elle se voit (pas sous la carte, une lettre...) : la
+        // banque du lieu peut avoir été remplacée par une autre musique
+        bool shown = false;
+        for (int y = 0; y < a.height && !shown; ++y)
+            for (int bx = 0; bx < a.width && !shown; bx += 16) shown = anim_block_shown(run, y, bx);
+        if ((v & 15) && shown) {
+            if (music_) music_->call(0x138, (v & 15) - 1);
+            static const bool trace = std::getenv("MAUPITI_SONS") != nullptr;
+            if (trace) std::fprintf(stderr, "animation : piste %u\n", (v & 15) - 1);
+        }
+        const bool changed = v != run.frame;
+        run.frame = v;
+        ++run.cur;
+        if (run.cur < static_cast<int>(a.tables.size()) && a.tables[static_cast<size_t>(run.cur)] != 0xFFFF)
+            run.c1 = run.r1;
+        return changed;
+    }
+    if (--run.c2 > 0) return false;
+    if (--run.c3 >= 0) {
+        run.cur = run.table;
+        run.c1 = run.r1;
+        run.c2 = run.r2;
+        return false;
+    }
+    size_t next = run.entry + 1;
+    if (next >= a.program.size() || a.program[next].table < 0) next = run.loop;
+    anim_load(run, next);
+    return false;
+}
+
 void Game::stop_effects() {
     jingle_on_ = false;
     if (music_) music_->call(0x17E, 0);
@@ -237,9 +351,43 @@ void Game::hour_sound(int h) {
     }
 }
 
-int Game::hour_variant(int half_hours) const {
-    const int t = (half_hours >> 1) % 24;
-    return (t >= 8 && t < 18) ? 0 : ((t >= 6 && t < 8) || (t >= 18 && t < 20)) ? 1 : 2;
+Palette Game::time_palette(int ctx, int hours) {
+    // trois palettes : $D3C4 = C (palette de l'image), $D3E4 = A, $D404 = B (entrée 0 du lieu, $124B8)
+    const Palette& day = pal_set_[2];
+    const Palette& dusk = pal_set_[0];
+    const Palette& night = pal_set_[1];
+    const int tenth = host_.cpu().rw(host_.zone() + 4);
+    // heure du jour en pas de 5 minutes (0..287)
+    const int t = (((hours + 12) % 24 + 24) % 24) * 12 + std::clamp(tenth, 0, 5) * 2;
+    auto mix = [](const Palette& a, const Palette& b, int k) {    // $D34E : (a * (8 - k) + b * k) / 8 par composante
+        Palette out{};
+        for (int i = 0; i < 16; ++i) {
+            uint16_t v = 0;
+            for (int sh : {8, 4, 0}) {
+                const int ca = (a[i] >> sh) & 7, cb = (b[i] >> sh) & 7;
+                v |= static_cast<uint16_t>(((ca * (8 - k) + cb * k) >> 3) << sh);
+            }
+            out[i] = v;
+        }
+        return out;
+    };
+    // lieux « intérieurs » ($D210, indexé par le n° de lieu) : nuit tombée plus tard
+    static constexpr uint8_t kIndoor[34] = {1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                            0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0};
+    const bool indoor = ctx >= 0 && ctx < 34 && kIndoor[ctx];
+    if (indoor && t >= 0x5B) {
+        if (t < 0xFC) return day;
+        if (t < 0x10C) return mix(day, dusk, (t - 0xFA) >> 1);
+        if (t < 0x113) return mix(dusk, night, t - 0x10B);
+        return night;
+    }
+    if (t < 0x3C) return night;
+    if (t < 0x4C) return mix(night, dusk, (t - 0x3A) >> 1);
+    if (t < 0x5B) return mix(dusk, day, (t - 0x4A) >> 1);
+    if (t < 0xE5) return day;
+    if (t < 0xED) return mix(day, dusk, t - 0xE4);
+    if (t < 0x10A) return mix(dusk, night, (t - 0xE9) >> 2);
+    return night;
 }
 
 std::vector<Image> Game::atari_entry(int arc, int entry) const {
@@ -293,9 +441,9 @@ void Game::draw_image(const Image& im, int dx, int dy) {
     changed_ = true;
 }
 
-int Game::text_width(int id, int height) const {
+int Game::text_width(int id, int /*height*/) const {
     if (id < 0 || id >= static_cast<int>(pack_.texts().size())) return 0;
-    const Font& f = height <= 7 ? pack_.font7() : pack_.font8();
+    const Font& f = text_font();
     int wsum = 0;
     for (uint8_t g : pack_.texts()[id])
         if (g > 0 && g <= f.glyphs.size()) wsum += f.glyphs[g - 1].advance;
@@ -323,7 +471,7 @@ void Game::menu_bar(int x, int y, int width, int style, int tile) {
     changed_ = true;
 }
 
-void Game::text(int id, int x, int y, int width, bool centered, uint8_t color, int height) {
+void Game::text(int id, int x, int y, int width, int align, uint8_t color, int height) {
     if (id < 0 || id >= static_cast<int>(pack_.texts().size())) return;
     // texte posé en haut d'un rectangle qui vient d'être effacé (barre du bas…) : centré verticalement dans ce
     // rectangle, comme la version Atari
@@ -332,8 +480,8 @@ void Game::text(int id, int x, int y, int width, bool centered, uint8_t color, i
     // dans un panneau (service 10), une ligne un peu trop longue pour la largeur demandée tient sur une ligne
     // jusqu'aux bords intérieurs du panneau (même centre) : sinon elle recouvrirait la ligne suivante, que la
     // logique place juste dessous (le nombre du pourcentage d'indices)
-    if (centered && y >= last_panel_[1] && y <= last_panel_[3] && x >= last_panel_[0] && x + width <= last_panel_[2] + 1) {
-        const Font& f = height <= 7 ? pack_.font7() : pack_.font8();
+    if (align > 0 && y >= last_panel_[1] && y <= last_panel_[3] && x >= last_panel_[0] && x + width <= last_panel_[2] + 1) {
+        const Font& f = text_font();
         int total = 0;
         auto t = pack_.texts()[id];
         while (!t.empty() && t.back() == 0x4C) t.pop_back();                     // espaces finales
@@ -345,55 +493,74 @@ void Game::text(int id, int x, int y, int width, bool centered, uint8_t color, i
         if (std::getenv("MAUPITI_DEBUG"))
             std::fprintf(stderr, "panneau : texte %d total %d largeur %d demi %d\n", id, total, width, half);
     }
-    glyph_text(pack_.texts()[id], x, y, width, centered, color, height, box);
+    glyph_text(pack_.texts()[id], x, y, width, align, color, height, box);
 }
 
-void Game::glyph_text(const std::vector<uint8_t>& glyphs, int x, int y, int width, bool centered, uint8_t color,
+void Game::glyph_text(const std::vector<uint8_t>& glyphs, int x, int y, int width, int align, uint8_t color,
                       int height, int box) {
-    const Font& f = height <= 7 ? pack_.font7() : pack_.font8();
-    constexpr uint8_t kSpace = 0x4C, kNewline = 0x65;
-    auto adv = [&](uint8_t g) { return (g > 0 && g <= f.glyphs.size()) ? f.glyphs[g - 1].advance : 0; };
-    // mise en page comme le service 9 d'origine (0493:0FC6) : somme des avances des glyphes ; au-delà de la largeur, le dernier espace devient un retour à la ligne et la somme repart
-    // de zéro (les caractères déjà passés de la nouvelle ligne ne sont pas recomptés, comme l'original)
-    std::vector<uint8_t> g(glyphs.begin(), glyphs.end());
-    {
-        int cx = 0;
-        size_t last_space = std::string::npos;
-        for (size_t k = 0; k < g.size(); ++k) {
+    const Font& f = text_font();
+    constexpr uint8_t kSpace = 0x4C, kTab = 0x4D, kNewline = 0x65;
+    auto adv = [&](uint8_t g) {
+        if (g == 0 || g > f.glyphs.size()) return 0;
+        return f.glyphs[g - 1].advance * (g == kTab ? 5 : 1);       // tabulation : 5 avances
+    };
+    // mise en page de la version Atari ($13B4E) : somme des avances depuis le début de la ligne ; dès qu'elle
+    // atteint la largeur, la ligne s'arrête au dernier espace (largeur retenue : celle d'avant l'espace + 2) et
+    // la suivante repart juste après, remesurée depuis zéro ; sans espace, coupure après 19 caractères
+    struct Line { size_t from, to; int width; };
+    std::vector<Line> lines;
+    const std::vector<uint8_t>& g = glyphs;
+    size_t start = 0;
+    while (start <= g.size()) {
+        int sum = 0, before_space = 0;
+        size_t space = std::string::npos, k = start;
+        bool broken = false;
+        for (; k < g.size(); ++k) {
             const uint8_t c = g[k];
-            if (c == kNewline) { cx = 0; last_space = std::string::npos; continue; }
-            if (c == kSpace) last_space = k;
-            if (c > 0 && c <= f.glyphs.size()) cx += f.glyphs[c - 1].advance;   // table +0x66 (avances)
-            if (cx > width && last_space != std::string::npos) {
-                g[last_space] = kNewline;
-                last_space = std::string::npos;
-                cx = 0;
+            if (c == kNewline) break;
+            if (c == kSpace) { space = k; before_space = sum; }
+            sum += adv(c);
+            if (sum >= width) {
+                if (space != std::string::npos) lines.push_back({start, space, before_space + 2}), start = space + 1;
+                else lines.push_back({start, std::min(start + 19, g.size()), sum}), start += 20;
+                broken = true;
+                break;
             }
         }
-    }
-    std::vector<std::vector<uint8_t>> lines(1);
-    for (uint8_t c : g) {
-        if (c == kNewline) lines.emplace_back();
-        else lines.back().push_back(c);
+        if (broken) continue;
+        if (k > start || k < g.size()) lines.push_back({start, k, sum});
+        if (k >= g.size()) break;
+        start = k + 1;                              // après le retour à la ligne
     }
     if (std::getenv("MAUPITI_DEBUG"))
-        std::fprintf(stderr, "texte : %zu lignes, largeur %d, glyphes %zu\n", lines.size(), width, glyphs.size());
+        std::fprintf(stderr, "texte : %zu lignes, x %d y %d largeur %d hauteur %d, glyphes %zu, alignement %d\n", lines.size(), x, y, width, height,
+                     glyphs.size(), align);
     int ly = y;
-    if (box > 0) ly += std::max(0, (box - static_cast<int>(lines.size()) * f.height) / 2);
-    for (auto& l : lines) {
-        while (!l.empty() && l.back() == kSpace) l.pop_back();
-        int lw = 0;
-        for (uint8_t g : l) lw += adv(g);
-        int gx = centered ? x + (width - lw) / 2 : x;
-        for (uint8_t g : l) {
-            if (g == 0 || g > f.glyphs.size()) continue;
-            const Glyph& gl = f.glyphs[g - 1];
-            for (int jy = 0; jy < f.height; ++jy)
-                for (int ix = 0; ix < gl.w; ++ix)
-                    if (f.bitmap[static_cast<size_t>(jy) * f.atlas_width + gl.x + ix]) plot(gx + ix, ly + jy, color);
-            gx += gl.advance;
+    const int line_h = height > 0 ? height : f.height;  // hauteur de ligne demandée ($13F50)
+    if (box > 0) ly += std::max(0, (box - static_cast<int>(lines.size()) * line_h) / 2);
+    for (const Line& l : lines) {
+        // $13BFC : centré = (largeur - largeur de la ligne) / 2 ; justifié = l'écart restant réparti entre les
+        // caractères (lignes coupées seulement)
+        int gx = x, extra = 0, gaps = 0;
+        const bool last = l.to >= g.size() || g[l.to] == kNewline;
+        if (align > 0) gx += std::max(0, width - l.width) / 2;
+        else if (align < 0 && !last && l.to - l.from > 2) {
+            extra = std::max(0, width - l.width);
+            gaps = static_cast<int>(l.to - l.from) - 2;
         }
-        ly += f.height;
+        int n = 0;
+        for (size_t k = l.from; k < l.to; ++k, ++n) {
+            const uint8_t c = g[k];
+            if (c == 0 || c > f.glyphs.size()) continue;
+            const Glyph& gl = f.glyphs[c - 1];
+            if (c != kSpace && c != kTab)
+                for (int jy = 0; jy < f.height; ++jy)
+                    for (int ix = 0; ix < gl.w; ++ix)
+                        if (f.bitmap[static_cast<size_t>(jy) * f.atlas_width + gl.x + ix]) plot(gx + ix, ly + jy, color);
+            gx += adv(c);
+            if (gaps > 0 && n < gaps) gx += extra / gaps + (n < extra % gaps ? 1 : 0);
+        }
+        ly += line_h;
     }
     changed_ = true;
 }
@@ -463,11 +630,11 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
             std::vector<uint8_t> digits;
             for (const char c : std::to_string((static_cast<uint32_t>(w[1]) << 16) | w[0]))
                 digits.push_back(static_cast<uint8_t>(0x35 + (c - '0')));             // glyphes '0'…'9'
-            glyph_text(digits, arg(14), arg(12), arg(10), arg(4) != 0, vga_color(arg(6)), arg(8));
+            glyph_text(digits, arg(14), arg(12), arg(10), arg(4), vga_color(arg(6)), arg(8));
             return 0;
         }
         // le n° est relatif au groupe désigné par p11 (entrée de la table des longueurs) : répliques = 1138…
-        text(text_base(ptr(w, 22)) + arg(0) - 1, arg(14), arg(12), arg(10), arg(4) != 0,
+        text(text_base(ptr(w, 22)) + arg(0) - 1, arg(14), arg(12), arg(10), arg(4),
              vga_color(arg(6)), arg(8));
         return 0;
     case 10: {                                      // panneau (maup.exe 0159:0490) : tuiles 16x36 de la planche
@@ -644,7 +811,7 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
         if (music_) music_->stop();
         return 0;
     case 41: {                                      // changement d'heure : palette A, B ou C de l'écran (fondu)
-        if (pal_set_ok_) { pal_ = pal_set_[hour_variant(arg(2))]; changed_ = true; }
+        if (pal_set_ok_) { pal_ = time_palette(current_room_res_, arg(2)); changed_ = true; }
         return 0;
     }
     case 18: {                                      // transition d'écran (mode w16) ; palette à w12:w13
@@ -670,14 +837,14 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
         return 0;
     }
     case 42: {                                      // palette selon l'heure (maup.exe 02DB:1A13)
-        // t = (w6 / 2) mod 24 ; 8-18 h : palette A (+0) ; 6-8 h et 18-20 h : B (+0x20) ; nuit : C (+0x40)
-        const int variant = hour_variant(arg(6));
-        if (pal_set_ok_) {
-            pal_ = pal_set_[variant];
-            changed_ = true;
-        } else if (current_room_ >= 0) {
+        // w4 = lieu + 1, w6 = heures depuis le 30.01 à 12 h ; palette choisie comme l'Atari (time_palette)
+        if (!pal_set_ok_ && current_room_ >= 0) {
             const Room& r = pack_.rooms()[current_room_];
-            pal_ = variant == 0 ? r.pal_a : variant == 1 ? r.pal_b : (r.image.palette ? *r.image.palette : r.pal_a);
+            pal_set_ = {r.pal_a, r.pal_b, r.image.palette ? *r.image.palette : r.pal_a};
+            pal_set_ok_ = true;
+        }
+        if (pal_set_ok_) {
+            pal_ = time_palette(arg(4) - 1, arg(6));
             changed_ = true;
         }
         const uint32_t dst = ptr(w, 2);                 // copie dans la palette courante de la logique
@@ -716,16 +883,15 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
         host_.load_resource(id, 0, ptr(w, 4));
         if (ptr(w, 2)) host_.load_resource(id, 1, ptr(w, 2));
         const int room = pack_.room_for_resource(id);
-        if (room >= 0 && room < static_cast<int>(pack_.rooms().size())) {   // décor Atari, palette A
+        anims_.clear();
+        if (room >= 0 && room < static_cast<int>(pack_.rooms().size())) {   // décor Atari
             const Room& r = pack_.rooms()[room];
-            pal_ = r.pal_a;
             pal_set_ = {r.pal_a, r.pal_b, r.image.palette ? *r.image.palette : r.pal_a};
             pal_set_ok_ = true;
+            pal_ = time_palette(id, host_.cpu().rw(host_.zone() + 2));
             for (auto& m : markers_) m.shown = false;
             draw_image(r.image, 0, 0);
-            // zones animées du décor Atari (vides dans l'image) : première image en attendant les animations
-            for (const auto& a : r.anims)
-                if (!a.empty()) draw_image(a[0], 0, 0);
+            start_anims(r);                         // zones animées du décor Atari (vides dans l'image)
             if (std::getenv("MAUPITI_DEBUG"))
                 std::fprintf(stderr, "svc24 ressource %d -> lieu %d (%dx%d en %d,%d)\n", id, room + 1, r.image.width,
                              r.image.height, r.image.x, r.image.y);

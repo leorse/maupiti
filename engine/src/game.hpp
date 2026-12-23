@@ -65,9 +65,13 @@ private:
         return kRev[c & 15];
     }                    // rectangle modifié (x1, y1, x2, y2)
     void draw_image(const Image& im, int dx, int dy);
-    void text(int id, int x, int y, int width, bool centered, uint8_t color, int height);
+    // align (paramètre du service 9) : > 0 centré, < 0 justifié, 0 à gauche
+    // police du texte : la version Atari n'en utilise qu'une, celle de 7 lignes (« Maup », archive 0, pointée par
+    // $13F70 = $11202) ; la hauteur passée par la logique ne sert que d'espacement des lignes
+    const Font& text_font() const { return pack_.font7(); }
+    void text(int id, int x, int y, int width, int align, uint8_t color, int height);
     // glyphes donnés (texte n° id, ou nombre) ; box > 0 : centré verticalement dans une hauteur de box points
-    void glyph_text(const std::vector<uint8_t>& glyphs, int x, int y, int width, bool centered, uint8_t color,
+    void glyph_text(const std::vector<uint8_t>& glyphs, int x, int y, int width, int align, uint8_t color,
                     int height, int box = 0);
     std::array<int, 4> last_fill_{-1, -1, -1, -1};
     std::array<int, 4> last_panel_{-1, -1, -1, -1};  // dernier panneau (service 10) : x1, y1, x2, y2  // dernier rectangle effacé (service 13) : x1, y1, x2, y2
@@ -99,7 +103,10 @@ private:
     Palette pal_{};
     std::array<Palette, 3> pal_set_{};              // palettes A, B, C de l'écran courant (choisies selon l'heure)
     bool pal_set_ok_ = false;
-    int hour_variant(int half_hours) const;         // 0 = A (8-18 h), 1 = B (6-8 h, 18-20 h), 2 = C (nuit)
+    // palette du décor selon l'heure, comme l'Atari ($D14A / $D232) : C (celle de l'image) le jour, A au
+    // crépuscule, B la nuit, avec des mélanges par pas de 5 minutes ; horaires propres aux intérieurs.
+    // hours = heures depuis le 30.01 à 12 h (état [0x168]), minutes lues dans l'état ([0x16A], tranches de 10 min)
+    Palette time_palette(int ctx, int hours);
     std::vector<Image> atari_entry(int arc, int entry) const;
     // image Atari équivalente à une image PC chargée par la logique : ressource PC n -> archive Atari map[n]
     // (map.bin), même sous-bloc, même rang dans le bloc ; nullptr si aucune (ou géométrie trop différente)
@@ -116,6 +123,24 @@ private:
     bool markers_moving_ = false;
     bool changed_ = true;
     double tick_acc_ = 0;
+    // animations du décor Atari ($12CDE, une étape par trame à 50 Hz) : l'écran de travail garde l'image de
+    // départ (les sauvegardes de rectangles de la logique restent cohérentes) ; l'image courante est superposée
+    // au rendu là où l'écran montre encore cette image de départ (pas sous un menu ou un panneau)
+    struct AnimRun {
+        const Anim* a = nullptr;
+        size_t entry = 0, loop = 1;                 // entrée courante, entrée de reprise en fin de segment
+        int table = 0, cur = 0;                     // début de la table courante, image suivante
+        int c1 = 0, r1 = 0, c2 = 0, r2 = 0, c3 = 0, r3 = 0;   // délai, pause, répétitions (compteur, valeur)
+        unsigned frame = 0;                         // valeur de table affichée
+        std::vector<uint8_t> base;                  // image de départ, telle que dessinée dans l'écran de travail
+        int clip[4] = {0, 0, 0, 0};                 // rectangle du décor (x1, y1, x2, y2 exclus) : l'animation n'en sort pas
+    };
+    std::vector<AnimRun> anims_;
+    double anim_acc_ = 0;
+    void start_anims(const Room& r);
+    void anim_load(AnimRun& run, size_t entry);
+    bool anim_step(AnimRun& run);                   // vrai si l'image affichée change
+    bool anim_block_shown(const AnimRun& run, int y, int bx) const;   // bloc de 16 pixels où superposer l'image
     std::map<uint32_t, Loaded> loaded_;
     std::map<int, int> room_of_resource_;           // ressource décor -> lieu du paquet (lieux.txt)
     int current_room_ = -1;
