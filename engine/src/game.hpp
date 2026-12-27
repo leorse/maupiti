@@ -27,6 +27,10 @@ public:
     bool start();                                   // démarre la logique (jusqu'à sa boucle principale)
     void update(uint32_t elapsed_ms);               // horloge (18,2 Hz) et une tranche d'exécution
     void click(int x, int y, int button = 1);
+    // position de la souris (écran 320x200 ; x < 0 : hors de l'écran) : le curseur du jeu y est dessiné
+    bool cursor_tick();
+    void mouse(int x, int y) { mouse_x_ = x; mouse_y_ = y; }
+    bool cursor_drawn() const { return cursor_hide_ == 0 && cursor_shape_ >= 0 && cursor_shape_ <= 8 && cursor_shape_ != 5; }
     void render(Screen& scr) const;                 // écran de travail avec la palette courante
     bool changed() { const bool c = changed_; changed_ = false; return c; }
     // état du jeu (DS:0x166, mots little-endian) : lieu, heure (depuis le 30.01 à 12 h), tranches de 10 min, forme
@@ -121,6 +125,11 @@ private:
     };
     std::array<Marker, 2> markers_{};
     bool markers_moving_ = false;
+    // curseur (maup.exe : forme [0xA6], compteur d'affichage [0x656] : visible à 0) ; animation de la
+    // bibliothèque Atari : rang dans la séquence de la forme ($12F0A), compteur de trames ($12F0E), vitesse
+    int cursor_shape_ = 3, cursor_hide_ = 0;
+    int cursor_step_ = 0, cursor_count_ = 0, cursor_speed_ = 5, cursor_image_ = 5;
+    int mouse_x_ = -1, mouse_y_ = -1;
     bool changed_ = true;
     double tick_acc_ = 0;
     // animations du décor Atari ($12CDE, une étape par trame à 50 Hz) : l'écran de travail garde l'image de

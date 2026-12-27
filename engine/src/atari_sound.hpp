@@ -49,6 +49,7 @@ public:
 
     // État pour l'interface (lu sans verrou : indicatif)
     bool channel_busy(int ch) const;    // canal de partition en cours (0 = titre/jingles, 1 = musique)
+    uint32_t mem32(unsigned a) const;   // mot long de la mémoire du 68000 (lu sans verrou : indicatif)
     double seconds() const;             // temps écoulé depuis la dernière commande
 
     // Rappels de Musashi (usage interne)
@@ -83,6 +84,7 @@ private:
     std::vector<uint8_t> map_;          // n° de requête + $1E -> n° d'archive (table MAP du chargeur)
     std::vector<uint8_t> mem_;          // 4 Mo
     bool ok_ = false;
+    bool booted_ = false;               // une commande a initialisé la machine (sinon : silence)
     std::string error_;
 
     double cycle_ = 0;                  // horloge du 68000

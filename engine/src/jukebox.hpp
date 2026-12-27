@@ -46,6 +46,7 @@ public:
     bool sample_playing() const;
     void stop();
     bool busy(int channel) const;
+    uint32_t peek32(unsigned a) const;           // mémoire du pilote (générique : avancée de la partition)
     double seconds() const;
     // Banque musicale du lieu (index du paquet) d'après la table du jeu (archive 0, $BAF0), -1 si aucune.
     int bank_for_room(int room) const;

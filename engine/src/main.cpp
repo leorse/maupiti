@@ -24,11 +24,14 @@
 #include <sstream>
 #include <string>
 
+#include "atari_sound.hpp"
+#include "crash_log.hpp"
 #include "audio.hpp"
 #include "jukebox.hpp"
 #include "media.hpp"
 #include "logic/host.hpp"
 #include "game.hpp"
+#include "intro.hpp"
 #include "pack.hpp"
 #include "screen.hpp"
 #include "ui.hpp"
@@ -222,6 +225,7 @@ fs::path missing_voice() {
 }
 
 int main(int argc, char** argv) {
+    maupiti::install_crash_log();
     fs::path pack_dir = "pack";
     int shot_room = -1;
     fs::path shot_file, dump_dir;
@@ -240,6 +244,7 @@ int main(int argc, char** argv) {
                       : what == "bruitages" ? -5
                       : what.rfind("page", 0) == 0 ? -10 - std::stoi(what.substr(4))   // page4 ... page8
                       : what == "partie" ? -6                                          // logique d'origine
+                      : what == "intro" ? -7          // générique : une image par instant de MAUPITI_INTRO_MS (ms)
                       : std::stoi(what);
             shot_file = argv[++i];
         }
@@ -310,6 +315,7 @@ int main(int argc, char** argv) {
                     const size_t end = std::min(list.find(';', pos), list.size());
                     int x = 0, y = 0, b = 1;
                     std::sscanf(list.substr(pos, end - pos).c_str(), "%d,%d,%d", &x, &y, &b);
+                    game.mouse(x, y);
                     game.click(x, y, b);
                     const char* ms = std::getenv("MAUPITI_CLICK_MS");
                     for (int t = 0; t < (ms ? std::atoi(ms) : 2000) / 50; ++t) game.update(50);
@@ -360,6 +366,34 @@ int main(int argc, char** argv) {
             jb.draw(scr, pack.font8(), shot_room == -4 ? 1 : 2);
             scr.save_bmp(shot_file);
             SDL_Quit();
+            return 0;
+        }
+        if (shot_room == -7) {                            // générique Atari à des instants donnés
+            Intro intro(pack, pack_dir / "atari");
+            if (!intro.ok()) throw std::runtime_error("générique Atari illisible");
+            AtariSound snd(pack_dir / "atari");      // pilote son hors ligne : le générique suit la partition
+            bool snd_on = false;
+            if (snd.ok()) {
+                intro.start_music = [&snd, &snd_on]() { snd.title(); snd_on = true; };
+                intro.peek = [&snd](unsigned a) { return snd.mem32(a); };
+            }
+            std::vector<int16_t> pcm(441);
+            const char* env = std::getenv("MAUPITI_INTRO_MS");
+            std::stringstream ss(env ? env : "1000;5000;10000;20000;30000");
+            std::string item;
+            uint32_t t = 0;
+            int n = 0;
+            const fs::path base = fs::path(shot_file).replace_extension();
+            while (std::getline(ss, item, ';')) {
+                const uint32_t at = static_cast<uint32_t>(std::stoul(item));
+                for (; t + 10 <= at; t += 10) {
+                    if (snd_on) snd.render(pcm.data(), 441, 44100);     // 10 ms de son
+                    intro.update(10);
+                }
+                intro.render(scr);
+                scr.save_bmp(base.string() + "_" + std::to_string(++n) + ".bmp");
+                std::fprintf(stderr, "générique %u ms%s\n", at, intro.done() ? " (fin du script)" : "");
+            }
             return 0;
         }
         if (shot_room == -2 || shot_room == -3) {
@@ -555,11 +589,22 @@ int main(int argc, char** argv) {
         // fait un fondu (0x25D5) puis lance la musique du lieu). L'écran titre Atari précède.
         bool waiting_title = !viewer_only && !pack.start_state().empty();
         Uint32 fade_start = 0;                     // 0 = pas de fondu en cours
+        // générique Atari (src/intro.cpp) ; à défaut, image fixe du titre
+        std::unique_ptr<Intro> intro;
+        Uint32 intro_clock = 0;
         if (waiting_title) {
             v.title = true;
             v.toolbar = false;
-            music.title();                         // musique du titre, comme l'intro Atari
             spoken = v.text;                       // écran titre : aucune réplique lue
+            intro = std::make_unique<Intro>(pack, pack_dir / "atari");
+            if (!intro->ok()) {
+                intro.reset();
+                music.title();                     // musique du titre, comme l'intro Atari
+            } else {                               // le générique lance la musique après l'apparition de l'image
+                intro->start_music = [&music]() { music.title(); };
+                if (music.ok()) intro->peek = [&music](unsigned a) { return music.peek32(a); };
+            }
+            intro_clock = SDL_GetTicks();
         }
         // partie : la logique d'origine (version PC) pilote l'écran (src/game.cpp) ; à défaut, démarrage simplifié
         std::unique_ptr<Game> game;
@@ -601,6 +646,7 @@ int main(int argc, char** argv) {
             v.toolbar = false;
             game_clock = SDL_GetTicks();
             waiting_title = false;
+            intro.reset();
             fade_start = SDL_GetTicks() | 1;
             spoken = v.text;                                       // texte d'interface : muet
             dirty = true;
@@ -631,6 +677,20 @@ int main(int argc, char** argv) {
                     continue;
                 }
                 if (game && page == 0) {                       // partie : clics transmis à la logique
+                    if (e.type == SDL_MOUSEMOTION) {           // curseur du jeu dessiné à la position de la souris
+                        int winw = 1, winh = 1, outw = 1, outh = 1;
+                        SDL_GetWindowSize(win, &winw, &winh);
+                        SDL_GetRendererOutputSize(ren, &outw, &outh);
+                        const double px = e.motion.x * static_cast<double>(outw) / winw;
+                        const double py = e.motion.y * static_cast<double>(outh) / winh;
+                        const int sx = static_cast<int>(std::floor((px - dst.x) * kScreenW / dst.w));
+                        const int sy = static_cast<int>(std::floor((py - dst.y) * kScreenH / dst.h));
+                        const bool inside = sx >= 0 && sy >= 0 && sx < kScreenW && sy < kScreenH;
+                        game->mouse(inside ? sx : -1, inside ? sy : -1);
+                        SDL_ShowCursor(inside ? SDL_DISABLE : SDL_ENABLE);
+                        dirty = true;
+                        continue;
+                    }
                     if (e.type == SDL_MOUSEBUTTONDOWN) {
                         int winw = 1, winh = 1, outw = 1, outh = 1;
                         SDL_GetWindowSize(win, &winw, &winh);
@@ -722,12 +782,27 @@ int main(int argc, char** argv) {
                     dirty = true;
                 }
             }
+            if (!(game && page == 0) && SDL_ShowCursor(SDL_QUERY) == SDL_DISABLE)
+                SDL_ShowCursor(SDL_ENABLE);                    // hors partie : curseur du système
             if (game && page == 0) {                           // partie : horloge, tranche de logique, affichage
                 const Uint32 now = SDL_GetTicks();
                 game->update(now - game_clock);
                 game_clock = now;
                 if (game->changed() || dirty) {
                     game->render(scr);
+                    SDL_UpdateTexture(tex, nullptr, scr.pixels().data(), kScreenW * 4);
+                    SDL_SetWindowTitle(win, "Maupiti Island");
+                    dirty = false;
+                }
+            }
+            if (intro && waiting_title && page == 0) {        // générique : une touche ou un clic l'interrompt
+                const Uint32 now = SDL_GetTicks();
+                intro->update(now - intro_clock);
+                intro_clock = now;
+                if (intro->finished()) {                    // musique du titre finie : la partie démarre
+                    new_game();
+                } else if (intro->changed() || dirty) {
+                    intro->render(scr);
                     SDL_UpdateTexture(tex, nullptr, scr.pixels().data(), kScreenW * 4);
                     SDL_SetWindowTitle(win, "Maupiti Island");
                     dirty = false;
@@ -797,6 +872,7 @@ int main(int argc, char** argv) {
         SDL_Quit();
     } catch (const std::exception& ex) {
         std::fprintf(stderr, "Erreur : %s\n", ex.what());
+        maupiti::crash_note(std::string("erreur : ") + ex.what());
         return 1;
     }
     return 0;

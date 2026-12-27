@@ -15,6 +15,20 @@ Chaque étape produit un résultat vérifiable avant de passer à la suivante.
 | 8 | Finitions (options, sous-titres, filtres) | à faire |
 | 9 | Distribution (exe + assistant d'extraction) | à faire |
 
+## Feuille de route (décidée le 25 décembre 2026)
+
+1. **Générique d'introduction** : **fait (25 décembre 2026)**. Script du programme de démarrage Atari exécuté
+   tel quel (textes, titre, logo, dissolutions, attentes calées sur la partition) ; docs/architecture.md §16.
+   Début vérifié sur Steem (8, 14, 21, 27 s) ; reste la suite des crédits (attentes en boucles de calcul,
+   estimées à 18 cycles par tour).
+2. **Deux éditions**, choisies au lancement (plus tard, peut-être un lanceur ou une option) :
+   * **Originale** : identique à la version Atari, y compris les **voix d'origine** (synthèse par phonèmes,
+     script phonétique et échantillons à décoder et rejouer comme l'Atari).
+   * **Refonte** : nouvelles voix (OGG), gameplay simplifié (actions proches fusionnées : sentir/sonder,
+     regarder/fouiller…), éventuellement de nouvelles images.
+3. **Combler les derniers écarts** entre l'originale et la refonte ; vérifier que le scénario est le même (une
+   partie complète jusqu'aux fins dans les deux éditions).
+
 ## État de l'adaptation (23 décembre 2026)
 
 Le moteur (`engine/build/maupiti.exe`) lance une nouvelle partie et se joue. La logique est celle du jeu PC
@@ -33,6 +47,9 @@ les graphismes et les sons de la version Atari ST. Détail des services : `docs/
   * Couleurs passées par la logique converties de l'ordre VGA de `maup.exe` vers l'ordre Atari.
   * Animations des décors (ventilateur de la cabine…) : programme Atari exécuté à 50 Hz, image superposée seulement
     là où le décor est visible (pas sous un menu, un panneau ou une lettre).
+  * Curseurs du jeu animés comme l'Atari (main, flèche, loupe, souris d'attente ; séquences et vitesses de la
+    bibliothèque Atari), tirés de la planche Atari, et loupe ×2 de « regarder »
+    (service 20) : vérifiée sur la casquette de la cabine contre Steem.
 * **Scènes**
   * Fouille, lecture de documents, déplacements.
   * Interrogatoire : décor grisé, portrait, menus de questions.
@@ -55,7 +72,7 @@ les graphismes et les sons de la version Atari ST. Détail des services : `docs/
   trouver ces appels dans le programme Atari (archive 6). Pas de masque devant les personnages.
 * **Animation des personnages** en interrogatoire (bouche, yeux), synchronisée avec les voix.
 * **Transitions** : fondus et effets d'apparition (service 18, modes 2 et 3) affichés d'un coup ; tremblement d'écran
-  (16) et loupe ×2 (20) approximatifs.
+  (16) approximatif.
 * **Pauses de la logique** (services 49 et 51) ignorées : certaines séquences défilent trop vite.
 * **Principe (décision du 23 décembre 2026)** : comportement identique à la version Atari ; la version PC n'est plus
   une référence. Le moteur exécute encore la logique PC : chaque service doit reproduire ce que fait l'Atari.

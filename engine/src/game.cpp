@@ -69,8 +69,11 @@ void Game::update(uint32_t elapsed_ms) {
     anim_acc_ += elapsed_ms;
     if (anim_acc_ > 500) anim_acc_ = 500;
     for (; anim_acc_ >= 20; anim_acc_ -= 20)
+    {
         for (auto& run : anims_)
             if (anim_step(run)) changed_ = true;
+        if (cursor_tick() && mouse_x_ >= 0 && cursor_drawn()) changed_ = true;
+    }
     // vitesse d'un PC de l'époque (environ 4 millions d'instructions par seconde) : la logique compte aussi
     // sur la durée de ses boucles
     clock_ms_ += elapsed_ms;
@@ -108,6 +111,20 @@ const Game::Loaded* Game::loaded_at(uint32_t addr, uint32_t* base) const {
     return &it->second;
 }
 
+// Curseurs animés de la bibliothèque Atari : images 16x16 tirées de la planche (table $12F1A : 22 images, puis les
+// 6 marqueurs de la carte en 16x12), séquences par forme ($12F52 → $12F64, -1 = boucle)
+namespace {
+constexpr int kCursorImage[28][2] = {
+    {240, 0}, {256, 0}, {272, 0}, {288, 0}, {304, 0},                     // 0-3 main, 4 loupe
+    {240, 16}, {256, 16}, {272, 16}, {288, 16}, {304, 16},                // 5-8 flèche, 9 souris d'attente
+    {240, 32}, {256, 32}, {272, 32}, {288, 32}, {304, 32},                // 10-14 souris d'attente
+    {0, 48}, {16, 48}, {32, 48}, {48, 48}, {64, 48}, {240, 48}, {256, 48},
+    {128, 36}, {144, 36}, {160, 36}, {176, 36}, {192, 36}, {208, 36}};    // 22-27 marqueurs (12 lignes)
+const std::vector<int> kCursorSeq[9] = {
+    {20}, {0, 1, 2, 3, 2, 1}, {4}, {5, 6, 7, 8, 7, 6}, {9, 10, 11, 10, 9, 10, 11, 12, 13, 14, 13, 12, 11, 10},
+    {15, 16, 17, 18, 19, 18, 17, 16}, {21}, {22, 23, 24, 23}, {25, 26, 27, 26}};
+}  // namespace
+
 void Game::render(Screen& scr) const {
     auto& px = const_cast<std::vector<uint32_t>&>(scr.pixels());
     for (size_t i = 0; i < screen_.size(); ++i) px[i] = st_to_argb(pal_[screen_[i] & 15]);
@@ -138,6 +155,33 @@ void Game::render(Screen& scr) const {
                 px[static_cast<size_t>(Y) * kScreenW + X] = st_to_argb(pal_[v & 15]);
             }
     }
+    if (mouse_x_ >= 0 && cursor_drawn()) {          // curseur Atari : image courante de l'animation, 16x16
+        const int sx = kCursorImage[cursor_image_][0], sy = kCursorImage[cursor_image_][1];
+        const int rows = cursor_image_ >= 22 ? 12 : 16;
+        for (int y = 0; y < rows; ++y)
+            for (int x = 0; x < 16; ++x) {
+                const uint8_t v = skin_[static_cast<size_t>(sy + y) * kScreenW + sx + x];
+                const int X = mouse_x_ + x, Y = mouse_y_ + y;
+                if (v == kSkinClear || X >= kScreenW || Y >= kScreenH) continue;
+                px[static_cast<size_t>(Y) * kScreenW + X] = st_to_argb(pal_[v & 15]);
+            }
+    }
+}
+
+bool Game::cursor_tick() {
+    // une trame (Atari $1055E, à chaque VBL) : l'image affichée est celle du rang courant, puis le compteur
+    // décroît ; à 0 il repart de la vitesse et le rang avance (retour au début en fin de séquence)
+    if (cursor_shape_ < 0 || cursor_shape_ > 8) return false;
+    const auto& seq = kCursorSeq[cursor_shape_];
+    if (cursor_step_ >= static_cast<int>(seq.size())) cursor_step_ = 0;
+    const int shown = seq[cursor_step_];
+    if (--cursor_count_ <= 0) {
+        cursor_count_ = cursor_speed_;
+        if (++cursor_step_ >= static_cast<int>(seq.size())) cursor_step_ = 0;
+    }
+    const bool c = shown != cursor_image_;
+    cursor_image_ = shown;
+    return c;
 }
 
 void Game::context_music() {
@@ -672,8 +716,44 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
         last_panel_ = {x0, y0, cx + 15, y0 + 35};
         return 0;
     }
-    case 12: case 22: case 37:                      // curseur de la souris (forme, cacher, montrer)
+    case 12:                                        // forme du curseur w2, vitesse w0 (Atari $10158 : $12F18, $12F0C)
+        cursor_shape_ = arg(2);
+        cursor_speed_ = arg(0);
+        cursor_step_ = cursor_count_ = 0;
+        cursor_tick();
+        changed_ = true;
         return 0;
+    case 22:                                        // cacher le curseur (compteur [0x656])
+        --cursor_hide_;
+        changed_ = true;
+        return 0;
+    case 37:                                        // montrer le curseur (02DB:0AAF : +1, plafonné à 0)
+        cursor_hide_ = std::min(cursor_hide_ + 1, 0);
+        changed_ = true;
+        return 0;
+    case 20: {                                      // loupe x2 (maup.exe 0493:13EF)
+        // rectangle source (x1 w4, y1 w6, x2 w8, y2 w10) de l'écran de travail, largeur x2 - x1 + 2, recopié dans
+        // le tampon w2:w3 puis redessiné point par point en 2x2 à partir de (w12, w14) ; le cadre de la loupe
+        // (image d'interface) est posé ensuite par le service 14. maup.exe dessine encore dans le tampon les
+        // images de la liste w26:w27 (5 pointeurs) : sans effet à l'écran
+        const int x1 = arg(4), y1 = arg(6), cols = arg(8) - x1 + 2, rows = arg(10) - y1 + 1;
+        const int dx = arg(12), dy = arg(14);
+        if (cols <= 0 || rows <= 0 || cols > kScreenW || rows > kScreenH) return 0;
+        std::vector<uint8_t> src(static_cast<size_t>(cols) * rows, 0);
+        for (int y = 0; y < rows; ++y)
+            for (int x = 0; x < cols; ++x) {
+                const int X = x1 + x, Y = y1 + y;
+                if (X >= 0 && Y >= 0 && X < kScreenW && Y < kScreenH)
+                    src[static_cast<size_t>(y) * cols + x] = work_[static_cast<size_t>(Y) * kScreenW + X];
+            }
+        for (int y = 0; y < rows * 2; ++y)
+            for (int x = 0; x < cols * 2; ++x) {
+                const int X = dx + x, Y = dy + y;
+                if (X >= 0 && Y >= 0 && X < kScreenW && Y < kScreenH)
+                    work_[static_cast<size_t>(Y) * kScreenW + X] = src[static_cast<size_t>(y / 2) * cols + x / 2];
+            }
+        return 0;
+    }
     case 13:                                        // rectangle plein, couleur 0
         fill(arg(6), arg(4), arg(2), std::min(arg(0), 199), 0);
         last_fill_ = {arg(6), arg(4), arg(2), std::min(arg(0), 199)};
@@ -884,6 +964,11 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
     case 23:                                        // souris et horloge : enregistrement d'entrée de la logique
         // planche des tuiles de menus : maup.exe copie les 64 premières lignes de l'écran de travail
         std::copy(work_.begin(), work_.begin() + skin_.size(), skin_.begin());
+        if (const char* f = std::getenv("MAUPITI_SKIN")) {   // contrôle : planche + palette (indices bruts)
+            std::ofstream o(f, std::ios::binary);
+            o.write(reinterpret_cast<const char*>(skin_.data()), skin_.size());
+            for (uint16_t c : pal_) { o.put(char(c >> 8)); o.put(char(c & 0xFF)); }
+        }
         host_.input = ptr(w, 0);
         host_.set_be16(host_.input + 2, 0);
         host_.set_be16(host_.input + 4, 0xFFFC);

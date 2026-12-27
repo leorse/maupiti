@@ -221,6 +221,10 @@ void AtariSound::stop() {
 }
 
 bool AtariSound::channel_busy(int ch) const { return ok_ && mem_[0x37A0 + 16 * ch] == 0; }
+uint32_t AtariSound::mem32(unsigned a) const {
+    if (!ok_ || a + 3 >= mem_.size()) return 0;
+    return (uint32_t{mem_[a]} << 24) | (uint32_t{mem_[a + 1]} << 16) | (uint32_t{mem_[a + 2]} << 8) | mem_[a + 3];
+}
 double AtariSound::seconds() const { return (cycle_ - command_cycle_) / kCpuHz; }
 
 // --- machine
@@ -452,7 +456,9 @@ void AtariSound::render(int16_t* out, int n, int rate) {
             fresh = true;
         }
     }
+    if (!fresh && !booted_) { std::fill(out, out + n, 0); return; }   // rien de lancé : machine pas initialisée
     if (fresh) {
+        booted_ = true;
         raw_on_ = false;
         reset_machine();
         next_vbl_ = cycle_ + kVblCycles;

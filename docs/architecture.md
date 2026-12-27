@@ -382,7 +382,8 @@ désassemblage : `out/re/maup_services.asm`.
 | 1, 6 | emplacement du n-ième élément d'une table de tailles (octets / mots BE) : descripteur de 4 / 8 octets (rendu à une adresse libre) |
 | 2 | liste de textes (menus), `0493:1108` : n° = octets à `w14:w15`+1 (pas de 2), relatifs au groupe de `w6:w7` ; nombre `w16`, x `w20`, y `w18`, couleur `w24`, style `w12` ; les `w22` premiers alignés à droite (finissent en x), les suivants à partir de x ; lignes de 12 px faites de **tuiles 16×12** (bords tirés parmi 8, milieux en x 128, couleur 2 transparente) prises dans la planche copiée par le service 23 (64 premières lignes de l'écran) ; texte 2 px plus bas |
 | 9 | texte : longs n°, ?, centré, couleur, hauteur, largeur, y, x, police, tampon, table, **entrée de groupe** (p11), … ; n° global = (p11 - table des longueurs) / 2 + n° - 1 (répliques : 1138) ; retour à la ligne de `0493:0FC6` : somme des avances, au-delà de la largeur le dernier espace devient un saut de ligne et la somme repart de 0 ; **moteur : mise en page Atari** (`$13B4E`) : coupure dès que la somme des avances atteint la largeur, au dernier espace, la ligne suivante étant remesurée depuis l'espace (la règle de `maup.exe`, qui repart de 0, laisse déborder les lignes) ; alignement w4 : > 0 centré (`(largeur - ligne) / 2`), < 0 justifié, 0 à gauche ; polices : celles de l'Atari (« Maup », archives 0 et 1) sont identiques à `font7`/`font8` de `maup.exe`, mais **l'Atari n'utilise que celle de 7 lignes** (`$13F70` = `$11202`, jamais changé) ; la hauteur passée (8, 9) n'est que l'espacement des lignes (`$13F50`). Vérifié : journal de la penderie et menu des questions identiques à l'Atari (Steem) |
-| 12, 22, 37 | curseur : forme, cacher, montrer (le moteur montre le curseur du système) |
+| 12, 22, 37 | curseur : forme `w2` (`[0xA6]`) et **vitesse `w0`**, cacher (compteur `[0x656]` - 1), montrer (+ 1, plafonné à 0 ; visible à 0). Le programme Atari passe les mêmes valeurs à la bibliothèque (`$B698` → `$10158` : forme `$12F18`, vitesse `$12F0C`) : forme 2 (loupe) vitesse 50, 4 (souris d'attente) 5, 3 (flèche) 5, 1 (main) 5, 5 vitesse 4 (jamais dessinée par `maup.exe`). **Curseurs animés** : à chaque trame (`$1055E`), image = séquence de la forme au rang `$12F0A`, puis le compteur `$12F0E` décroît ; à 0 il repart de la vitesse et le rang avance (-1 = retour au début). Images 16×16 tirées de la planche (table `$12F1A`, en octets ST) : 0-3 main (240..288, 0), 4 loupe (304, 0), 5-8 flèche (240..288, 16), 9 souris (304, 16), 10-14 souris (240..304, 32), 15-19 (0..64, 48), 20-21 (240/256, 48), 22-27 marqueurs de la carte 16×12 (128..208, 36). Séquences (`$12F52` → `$12F64`) : 0 [20], 1 [0 1 2 3 2 1], 2 [4], 3 [5 6 7 8 7 6], 4 [9 10 11 10 9 10 11 12 13 14 13 12 11 10], 5 [15..19..16], 6 [21], 7 [22 23 24 23], 8 [25 26 27 26]. `maup.exe` (table `DS:0x7FE`) n'a qu'une image 16×12 par forme. Coin haut-gauche à la position de la souris ; le moteur dessine ce curseur dans l'écran du jeu (curseur du système caché au-dessus de l'écran) |
+| 20 | **loupe ×2** (`0493:13EF`) : rectangle source x1 `w4`, y1 `w6`, x2 `w8`, y2 `w10` de l'écran de travail (largeur x2 - x1 + 2 ; 32×17 points, centré sur la souris + (7, 6), soit le rond du curseur loupe), recopié dans le tampon `w2:w3` puis redessiné en 2×2 à partir de (`w12`, `w14`) ; puis le cadre (archive 10 entrée 7) est posé par le service 14, la zone ayant été sauvegardée par le service 36 et étant restaurée au clic suivant. Le texte de l'objet regardé est choisi par la logique (service 9). Vérifié sur la casquette de la cabine (Steem) |
 | 13 | rectangle plein couleur 0 (y2, x2, y1, x1) ; tampon nul = recopie à l'écran |
 | 14 | image Lankhor à `w6:w7` (calculée par la logique avec le service 6), décalage **x = `w4`, y = `w2`** (décodeur 0493:0000 : positions des morceaux +4/+6 augmentées de [bp+0xC]/[bp+0xE]) ; si la dernière ressource chargée est 0x21 (documents) et que l'image a sa palette (octet 0 ≠ 1), celle-ci est recopiée dans la palette courante de la logique (appliquée ensuite par le service 18) ; `w10:w11` non nul : recopie du rectangle à l'écran (routine du service 34). Sprites du décor (bloc 1 de la ressource du lieu) : mêmes images, même ordre et mêmes positions que les sprites Atari (entrée 1 de l'archive du lieu) ; le moteur dessine le sprite Atari de même rang (rang retrouvé en parcourant le bloc PC avec `image_size`) |
 | 23 | souris et horloge : adresse de l'enregistrement d'entrée (+0 clic, +2 x, +4 y BE, +0x16 horloge). L'interruption 1Ch de `maup.exe` (`02DB:06F0`) ajoute 0x200 au mot **en little-endian** toutes les 36 interruptions (≈ 2 s) ; la logique le lit en big-endian (+2), l'additionne et divise par 60 (`0x3943`) : **10 minutes de jeu par minute réelle** |
@@ -401,7 +402,7 @@ désassemblage : `out/re/maup_services.asm`.
 | 29 | recopie d'un rectangle de l'écran de travail à l'écran (y2, x2, y1, x1 ; `[0xDC]:[0xDE]` = mémoire vidéo) |
 | 34 | recoloriage d'un rectangle (x1 `w4`, y1 `w6`, x2 `w8`, y2 `w10`) par une table de 16 octets (`w12:w13`) ; maup.exe l'encadre d'une inversion des 4 bits (ordre VGA), nos indices Atari prennent la table telle quelle. Avant l'interrogatoire : le décor passe en gris et se voit à travers le fond (archive 15, non opaque) |
 | 8 | point 2×2 (couleur `w0`, y `w2`, x `w4`) |
-| 10, 16, 19, 20 | non écrits / approchés : cadres (10), palette + tremblement d'écran (16), recopie 32×32 à l'écran (19 : tout l'écran est recopié), loupe ×2 (20) |
+| 10, 16, 19 | non écrits / approchés : cadres (10), palette + tremblement d'écran (16), recopie 32×32 à l'écran (19 : tout l'écran est recopié) |
 | 47 | son du contexte `[0x66B]` (ressource du lieu, 0x1F carte, 0x20 interrogatoire), comme le moteur Atari (`$BA48`) : code de la table `$BAF0`. Cas général : **pas de morceau** — la « banque » n'est qu'un jeu de sons : `$15C` banque, `$13C(0x41)`, séquence d'ambiance du lieu (entrée 2 de son archive) par `$158` si elle existe, `$154` (échantillon numérisé 0x90 d'entrée dans le lieu). Cabine (0x19) : ce cas la 1re fois (ambiance très faible : pas de musique), puis bruitages 0x21 / 0x1E en alternance + `$13C(0x44)`. `$FE` (carte) : bruitages 0x22-0x26 à tour de rôle ; `$FF` : 0x27, 0x1F, 0x28, 0x29 ; `$FD`/`$FC` : rien |
 | 48 | jingle : bruitages 0x1D / 0x20 en alternance (Atari `$B88C` ; PC pistes 17/18), sauf après l'entrée en cabine ; 45 : arrêt |
 | 46 | heure à l'entrée dans un lieu (demi-heures depuis le 30.01 à 12 h) = Atari `$BB12` : séquence de la banque du lieu selon l'heure (`$BB8E`[code] → liste `$BB9C` de couples seuil / séquence, `$164`, par-dessus l'ambiance) ; heures 0x23, 0x28, 0x2B, 0x4B, 0x5A (`$BBFC`) : une fois, bruitage n + 14 dans les lieux 0-6 et 12 ; sinon 1 fois sur 8 : bruitage d'ambiance suivant de `$BC5E` (42-47) par `$144` ; heure 0x45 : échantillon 0x83 (`$B906`, une fois) |
@@ -420,3 +421,44 @@ Résultat : écran de départ complet, menus en planches de bois, déplacements,
 sur le décor), interrogatoire complet (accoster Bruce, Questionner > emploi du temps > « Le 30 » : « On a jeté
 l'ancre vers 2 heures du matin. », voix de Bruce), Stop, sauvegarde et reprise : capture `maupiti --screenshot partie f.bmp`,
 clics simulés `MAUPITI_CLICKS="x,y;…"`, traces `MAUPITI_DEBUG=1`.
+
+## 16. Générique d'introduction Atari (2026-12-25)
+
+Programme de démarrage (archive 1, chargé en `$73DE8`) : initialise la bibliothèque (`$B778`), efface l'écran,
+fait pointer la police du moteur (`$B764` → `$13F70`) sur sa propre police 8 lignes (`$7413E`), prépare la
+musique du titre (`$18A`, pilote encore suspendu : `$17C` = 1), charge l'image du trois-mâts (requête 9 =
+archive 10, entrée 2) avec sa palette, la fait apparaître par dissolution (`$B6CC` = `$D424` mode 5, tout
+l'écran, ≈ 1,65 s), **libère le pilote** (`clr.w $17C`, `$73EE4` : la musique démarre), puis exécute un script en `$7483E` (mots
+longs : commande ×4, arguments ; fin = valeur négative ; table `$73F6E`) :
+
+| Commande | Arguments | Effet |
+|---|---|---|
+| 0 | | écran de travail = image propre (`$740DE`) |
+| 4 | n, x, y | image n de l'archive 10 dans l'écran de travail, décalée de (x, y) : 3 = titre, 4 = logo Lankhor |
+| 8 | y1, y2 | rectangle x 48..271 (colonnes arrondies à 16), lignes y1..y2, recopié à l'écran par dissolution |
+| 12 | n, y | texte n centré sur 319 points (alignement 1, interligne 13), trois fois : noir en (1, y) et (0, y), couleur 15 en (0, y-1) |
+| 16 | n | attente : boucle `subq.l`/`bgt` de n tours (18 cycles à 8 MHz, soit 2,25 µs par tour) |
+| 20 | | **attente de la musique** : `$182` pointe sur le canal 0 du pilote (`$37A0`) ; attente que le mot long en `$37AA` change (événement suivant de la partition). Les textes 1 à 3 et le titre tombent ainsi sur la musique (8 s, 14 s, 21 s, 27 s après le début de l'image, vérifié sur Steem) |
+
+Après chaque commande, une touche ou un clic (`$CF`) interrompt le générique ; en fin de script, attente d'une
+touche, d'un clic ou de la fin de la musique du titre (octet `$37A0` non nul), puis `$160` (d0 = 3) et
+chargement du programme principal (archive 6).
+
+**Textes** (17, banque propre au programme : données `$74722`, longueurs en mots `$74808`, codage 5 bits du jeu) :
+« Dans la série MYSTERE... », « LANKHOR présente », « Une aventure de Jérôme Lange », « Scénario: Sylvian »,
+« d'après une histoire originale de », « LANKHOR », « Illustrations », « Dominique Sablons », « Musiques et
+bruitages », « André Bescond », « Synthèse vocale », « Béatrice Langlois », « Réalisation », « Christian
+Droin », « Bruno Gourier », « Jean-Luc Langlois », « Copyright (c) 1990 ». Décodeur Atari `$13910` : alphabet
+1 en `$13EC8` + v, 2 en `$13EE5` + v, 3 en `$13F03` + v (un octet plus loin que dans `maup.exe`).
+
+**Dissolution** (`$DE9E`, modes 4 et 5 ; le mode 5 garde la palette) : 16 pas ; au pas s, la ligne j de chaque
+bloc de 16 lignes prend le masque `$E08E[s + j]` (un point de plus par groupe de 16) et recopie ces points de
+l'écran de travail. Aucune attente de trame (`$DD6E` ne fait que calculer et écrire la palette) : la durée est
+celle de la boucle `$DFB0`, 206 cycles par ligne et par groupe de 16 points (plein écran ≈ 1,65 s, bande de
+texte < 0,1 s).
+
+Moteur : `src/intro.cpp` lit tout dans les données Atari (script, textes, alphabet, motifs, images) et
+l'exécute en temps réel, calé sur la mémoire du pilote son émulé (`AtariSound::mem32`) ; `--screenshot intro
+f.bmp` avec `MAUPITI_INTRO_MS="t1;t2;…"` capture des instants (pilote hors ligne ; `MAUPITI_DEBUG` trace
+l'instant de chaque commande). Script terminé ≈ 50 s ; les attentes de la commande 16 (boucles de calcul,
+musique en cours) restent à vérifier.

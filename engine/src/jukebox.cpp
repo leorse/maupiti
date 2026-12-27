@@ -124,6 +124,7 @@ void AtariMusic::ambience(int room_archive) { if (ok()) snd_->ambience(room_arch
 bool AtariMusic::sample_playing() const { return ok() && snd_->sample_playing(); }
 void AtariMusic::stop() { if (ok()) snd_->stop(); }
 bool AtariMusic::busy(int channel) const { return ok() && snd_->channel_busy(channel); }
+uint32_t AtariMusic::peek32(unsigned a) const { return ok() ? snd_->mem32(a) : 0; }
 double AtariMusic::seconds() const { return ok() ? snd_->seconds() : 0; }
 int AtariMusic::bank_for_room(int room) const {
     return room >= 0 && room < static_cast<int>(room_bank_.size()) ? room_bank_[room] : -1;
