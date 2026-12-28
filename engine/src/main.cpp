@@ -1,16 +1,23 @@
 // Maupiti Island — squelette du moteur (étape 5).
 //
-//   maupiti [--pack DIR]                       visionneuse interactive
-//   maupiti --pack DIR --screenshot N F.bmp    rend le lieu N (palette A) dans un BMP et quitte
-//   maupiti --pack DIR --dump-indices DIR2     écrit les images décodées (tests de non-régression)
-//   maupiti --pack DIR --say N [--speaker C]   joue la voix du texte N (personnage C) et quitte
-//   maupiti --pack DIR --viewer                visionneuse seule (sans écran titre ni nouvelle partie)
+//   maupiti [--data DIR] [--originals DIR2]    joue ; DIR (défaut : data) = données du jeu, extraites au premier
+//                                              lancement des fichiers d'origine trouvés dans DIR2 (défaut : DIR,
+//                                              originals, puis originals à côté de l'exe) ; --pack = ancien nom de --data
+//   maupiti --extract                          prépare les données si besoin et quitte
+//   maupiti --data DIR --screenshot N F.bmp    rend le lieu N (palette A) dans un BMP et quitte
+//   maupiti --data DIR --dump-indices DIR2     écrit les images décodées (tests de non-régression)
+//   maupiti --data DIR --say N [--speaker C]   joue la voix du texte N (personnage C) et quitte
+//   maupiti --test                             ouvre aussi la fenêtre de test (F9) ; avec --lieu N (1-30),
+//                                              --heure [31-|1-]HH:MM et --interroger P (0-8, ordre du menu), la partie
+//                                              commence là. Avec --screenshot partie : captures de contrôle
+//   maupiti --data DIR --viewer                visionneuse seule (sans écran titre ni nouvelle partie)
 //
 // Touches : ←/→ lieu, 1/2/3 palette A/B/C, ↑/↓ texte, S sprites (1er état/dernier état/tous/aucun),
 //           A proportions 4:3 / pixels carrés, T écran titre,
 //           V voix oui/non, R rejouer la réplique, PgPréc/PgSuiv ±10 textes,
 //           Tab/Maj+Tab voix suivante/précédente, E style d'intonation, Espace jouer,
 //           H barre d'outils (cliquable : texte, voix, style, JOUER),
+//           F9 fenêtre de test, F10 zones cliquables (en partie),
 //           F11 ou Alt+Entrée plein écran, Échap quitter.
 #include <SDL.h>
 
@@ -26,6 +33,8 @@
 
 #include "atari_sound.hpp"
 #include "crash_log.hpp"
+#include "debug.hpp"
+#include "extract.hpp"
 #include "audio.hpp"
 #include "jukebox.hpp"
 #include "media.hpp"
@@ -34,6 +43,7 @@
 #include "intro.hpp"
 #include "pack.hpp"
 #include "screen.hpp"
+#include "travel_check.hpp"
 #include "ui.hpp"
 
 using namespace maupiti;
@@ -54,9 +64,8 @@ struct ViewState {
     int style_idx = 0;     // style d'intonation choisi
     // Partie en cours (panneau de droite et zone de texte, comme la logique d'origine)
     bool game = false;
-    int hour = 20;         // [0x168] : heures depuis le 30.01 à 12 h (20 = 31.01, 8 h)
-    int tenth = 0;         // [0x16A] : tranches de 10 minutes
-    int fatigue = 75;      // [0x16C] : forme 0..99
+    GameTime time;
+    int fatigue = 79;      // forme 0..99
     int lamp_text = 35;    // lampe : personnages présents, ou « Vous êtes SEUL »
     int zone_text = -1;    // texte de la zone du bas (-1 : vide)
     bool anims = true;     // animations des lieux (entrée 3 des archives Atari)
@@ -110,14 +119,13 @@ void panel_text(Screen& scr, const Pack& pack, int text, int x, int y, int w, bo
 void draw_panel(Screen& scr, const Pack& pack, const ViewState& v, const Palette& pal) {
     panel_text(scr, pack, v.lamp_text, 276, 50, 30, true, pal);                         // lampe
     panel_text(scr, pack, 36 + std::clamp(v.fatigue, 0, 99) / 20, 265, 110, 50, true, pal);  // forme
-    // heure : 30.01 à 12 h + v.hour heures ; AM/PM (textes 140/141) et date (228 = 31.01, 229 = 01.02)
-    const int abs_h = v.hour + 12;
-    const int h24 = abs_h % 24, day = abs_h / 24;          // jour 1 = 31.01
+    // heure : AM/PM (textes 140/141) et date (228 = 31.01, 229 = 01.02)
+    const int h24 = v.time.hour();
     panel_text(scr, pack, h24 < 12 ? 140 : 141, 270, 164, 20, false, pal);
-    panel_text(scr, pack, day <= 1 ? 228 : 229, 286, 164, 30, false, pal);
+    panel_text(scr, pack, v.time.day() == 0 ? 228 : 229, 286, 164, 30, false, pal);
     // aiguilles (centre 290,141 ; grande 12 px, petite 9 px ; ombre noire décalée)
     const double kPi = 3.14159265358979;
-    const double minutes = v.tenth * 10.0;
+    const double minutes = v.time.minute();
     const double am = (minutes / 60.0) * 2 * kPi, ah = ((h24 % 12) + minutes / 60.0) / 12.0 * 2 * kPi;
     const int cx = 290, cy = 141;
     const int mx = cx + static_cast<int>(std::lround(12 * std::sin(am))), my = cy - static_cast<int>(std::lround(12 * std::cos(am)));
@@ -128,17 +136,14 @@ void draw_panel(Screen& scr, const Pack& pack, const ViewState& v, const Palette
     scr.line(cx, cy, hx, hy, st_to_argb(pal[15]));
 }
 
-// Nouvelle partie : état de départ SAUP.MAU (mots little-endian à partir de DS:0x166 de la logique).
+// Nouvelle partie (démarrage simplifié, sans la logique).
 // Écran relevé sur l'oracle juste après le service 40 : cabine, portes fermées, lampe « Vous êtes SEUL »,
-// forme, 31.01 8 h AM, et dans la zone du bas le texte 478 « Ça sent le roussi... ».
+// forme, 31.01 10 h AM, et dans la zone du bas le texte 478 « Ça sent le roussi... ».
 void start_game(ViewState& v, const Pack& pack) {
-    const auto& st = pack.start_state();
-    if (st.size() < 8) throw std::runtime_error("start.sav absent ou incomplet");
-    auto word = [&](int i) { return st[2 * i] | (st[2 * i + 1] << 8); };
-    if (const int room = pack.room_for_resource(word(0) - 1); room >= 0) v.room = room;
-    v.hour = word(1);
-    v.tenth = word(2);
-    v.fatigue = word(3);
+    const GameState& st = pack.start_state();
+    if (const int room = pack.room_for_resource(st.room - 1); room >= 0) v.room = room;
+    v.time = st.time();
+    v.fatigue = st.energy;
     v.title = false;
     v.game = true;
     v.lighting = 0;
@@ -187,6 +192,36 @@ void compose(Screen& scr, const Pack& pack, const ViewState& v) {
         scr.text(pack.font8(), pack.texts()[v.text], 8, 181, st_to_argb(pal[15]), 250);
 }
 
+// Début de partie demandé en ligne de commande (--lieu, --heure, --interroger)
+struct TestStart {
+    int room = 0, person = -1;
+    std::optional<GameTime> time;
+    bool wanted() const { return room > 0 || person >= 0 || time; }
+    void apply(Game& game, const Pack& pack) const {
+        if (!wanted()) return;
+        const GameState& st = pack.start_state();
+        GameState s = DebugPanel(pack).travel(st, room > 0 ? room : st.room, time.value_or(st.time()));
+        if (person >= 0) {
+            s.unlock_interrogations();
+            game.summons = {{s.half_hour, person, s.room}};
+            game.interrogate = person;
+        }
+        game.from = s;
+    }
+    static GameTime parse(const std::string& t) {       // [31-|1-]HH:MM
+        const auto dash = t.find('-');
+        const int day = dash == std::string::npos || t.substr(0, dash) == "31" ? 0 : 1;
+        int h = 0, m = 0;
+        if (std::sscanf(t.c_str() + (dash == std::string::npos ? 0 : dash + 1), "%d:%d", &h, &m) < 1 || h < 0 || h > 23 ||
+            m < 0 || m > 59)
+            throw std::runtime_error("heure illisible : " + t + " (exemples : 14:30, 1-09:05)");
+        const GameTime g{day * 48 + h * 2 + m / 30, m % 30 / 5};
+        if (g.half_hour < GameTime::kFirst || g.half_hour > GameTime::kLast)
+            throw std::runtime_error("heure hors de la partie (du 31 à 10:00 au 1er à 22:55) : " + t);
+        return g;
+    }
+};
+
 int dump_indices(const Pack& pack, const fs::path& out) {
     fs::create_directories(out);
     auto write = [&](const fs::path& p, const Image& img) {
@@ -215,7 +250,7 @@ int dump_indices(const Pack& pack, const fs::path& out) {
 }  // namespace
 
 // Voix générées (versionnées dans le dépôt, dossier « voix/ » à côté du lancement) ; à défaut, dans le paquet.
-fs::path g_pack_dir = "pack";
+fs::path g_pack_dir = "data";
 fs::path voices_dir() { return fs::exists("voix/personnages") ? fs::path("voix/personnages") : g_pack_dir / "voice_chars"; }
 fs::path speakers_file() { return fs::exists("voix/speakers.txt") ? fs::path("voix/speakers.txt") : g_pack_dir / "speakers.txt"; }
 fs::path missing_voice() {
@@ -226,18 +261,23 @@ fs::path missing_voice() {
 
 int main(int argc, char** argv) {
     maupiti::install_crash_log();
-    fs::path pack_dir = "pack";
+    fs::path pack_dir = "data", originals_dir;
+    bool extract_only = false, interactive = true;   // interactive : fenêtre de jeu (sinon outil en ligne de commande)
     int shot_room = -1;
     fs::path shot_file, dump_dir;
     int say = -1, say_speaker = -1;
-    bool viewer_only = false;
+    bool viewer_only = false, test_mode = false;
+    TestStart test_start;
     std::string son_what;                       // --son : rendu WAV de la musique Atari (contrôle)
     fs::path son_out;
     double son_seconds = 30;   // --viewer : visionneuse seule, sans écran titre ni nouvelle partie
     size_t shot_variant = 0;   // variante de voix affichée dans la barre de la capture
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--pack" && i + 1 < argc) pack_dir = argv[++i];
+        if ((a == "--data" || a == "--pack") && i + 1 < argc) pack_dir = argv[++i];
+        else if (a == "--originals" && i + 1 < argc) originals_dir = argv[++i];
+        else if (a == "--extract") extract_only = true;
+        else if (a == "--logique" || a == "--anims" || a == "--controle-trajets") interactive = false;   // traités plus bas
         else if (a == "--screenshot" && i + 2 < argc) {
             const std::string what = argv[++i];        // n° de lieu, « title » ou « start » (nouvelle partie)
             shot_room = what == "title" ? -2 : what == "start" ? -3 : what == "musiques" ? -4
@@ -252,6 +292,20 @@ int main(int argc, char** argv) {
         else if (a == "--say" && i + 1 < argc) say = std::stoi(argv[++i]);
         else if (a == "--speaker" && i + 1 < argc) say_speaker = std::stoi(argv[++i]);
         else if (a == "--viewer") viewer_only = true;
+        else if (a == "--test") test_mode = true;
+        else if ((a == "--lieu" || a == "--interroger") && i + 1 < argc) {
+            const int n = std::atoi(argv[++i]);
+            const bool room = a == "--lieu";
+            if (room ? n < 1 || n > 30 || n == 18 || n == 23 : n < 0 || n > 8) {
+                std::fprintf(stderr, "%s : valeur hors limites\n", a.c_str());
+                return 1;
+            }
+            (room ? test_start.room : test_start.person) = n;
+        }
+        else if (a == "--heure" && i + 1 < argc) {
+            try { test_start.time = TestStart::parse(argv[++i]); }
+            catch (const std::exception& ex) { std::fprintf(stderr, "%s\n", ex.what()); return 1; }
+        }
         else if (a == "--son" && i + 2 < argc) {        // --son titre|N|bN fichier.wav [secondes]
             son_what = argv[++i];
             son_out = argv[++i];
@@ -260,6 +314,29 @@ int main(int argc, char** argv) {
         else if (a == "--variant" && i + 1 < argc) shot_variant = std::stoi(argv[++i]);
     }
     g_pack_dir = pack_dir;
+    if (extract_only || shot_room != -1 || !dump_dir.empty() || say >= 0 || !son_what.empty()) interactive = false;
+    try {
+        std::vector<fs::path> sources{originals_dir};
+        if (originals_dir.empty()) {
+            sources = {pack_dir, "originals"};
+            if (char* base = SDL_GetBasePath()) {
+                const fs::path beside = fs::path(base) / "originals";
+                if (beside != fs::absolute("originals")) sources.push_back(beside);
+                SDL_free(base);
+            }
+        }
+        const bool extracted = ensure_data(pack_dir, sources);
+        if (extract_only) {
+            std::printf("%s : %s\n", pack_dir.string().c_str(), extracted ? "données extraites" : "données déjà présentes");
+            return 0;
+        }
+    } catch (const std::exception& ex) {
+        std::fprintf(stderr, "Erreur : %s\n", ex.what());
+        maupiti::crash_note(std::string("erreur : ") + ex.what());
+        // lancé par double-clic, l'exe n'a pas de console : le dire dans une fenêtre
+        if (interactive) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Maupiti Island", ex.what(), nullptr);
+        return 1;
+    }
     if (!son_what.empty()) return render_atari_wav(pack_dir / "atari", son_what, son_out, son_seconds);
     for (int i = 1; i + 2 < argc; ++i)
         if (std::string(argv[i]) == "--logique") {           // trace des N premiers services de la logique PC
@@ -300,11 +377,18 @@ int main(int argc, char** argv) {
     try {
         const Pack pack(pack_dir);
         if (!dump_dir.empty()) return dump_indices(pack, dump_dir);
+        for (int i = 1; i + 1 < argc; ++i)
+            if (std::string(argv[i]) == "--controle-trajets") {     // P/N : partie P (à partir de 0) sur N
+                int part = 0, parts = 1;
+                std::sscanf(argv[i + 1], "%d/%d", &part, &parts);
+                return check_travel(pack, pack_dir, part, std::max(1, parts)) ? 1 : 0;
+            }
         Screen scr;
         ViewState v;
         if (shot_room == -6) {                              // partie : écran dessiné par la logique d'origine
             Game game(pack, pack_dir, nullptr);
             if (const char* acc = std::getenv("MAUPITI_ACCEL")) game.time_scale = std::max(1, std::atoi(acc));
+            test_start.apply(game, pack);
             if (!game.start()) throw std::runtime_error(game.error());
             for (int k = 0; k < 40; ++k) game.update(50);
             // clics simulés : MAUPITI_CLICKS="x,y[,bouton];..." ; une capture par clic (fichier_1.bmp, …)
@@ -340,12 +424,27 @@ int main(int argc, char** argv) {
                         if (std::getenv("MAUPITI_DEBUG"))
                             std::printf("    cpu %04X:%04X bloqué %d\n", game.host().cpu().s[x86::CS],
                                         game.host().cpu().ip, game.blocked() ? 1 : 0);
-                        std::printf("%3d s réelles : lieu %d, heure %d, dizaines de minutes %d, forme %d\n", t, st[0], st[1], st[2], st[3]);
+                        std::printf("%3d s réelles : lieu %d, %s, forme %d\n", t, st[0],
+                                    GameTime{st[1], st[2]}.str().c_str(), st[3]);
                     }
                     for (int k = 0; k < 20; ++k) game.update(50);
                 }
             }
             game.render(scr);
+            if (test_mode) {                                // les quatre onglets de la fenêtre de test
+                DebugPanel panel(pack);
+                panel.show_zones = true;
+                if (test_start.person >= 0) panel.select_person(test_start.person);
+                Screen ps(DebugPanel::kWidth, DebugPanel::kHeight);
+                for (int t = 0; t < 4; ++t) {
+                    panel.select(static_cast<DebugPanel::Tab>(t));
+                    panel.draw(ps, &game);
+                    fs::path f = shot_file;
+                    f.replace_filename(shot_file.stem().string() + "_test" + std::to_string(t + 1) + ".bmp");
+                    ps.save_bmp(f);
+                }
+                panel.overlay(scr, game);
+            }
             scr.save_bmp(shot_file);
             for (const auto& [svc, cnt] : game.unknown_services) std::printf("service %d non écrit : %d appels\n", svc, cnt);
             return 0;
@@ -585,9 +684,9 @@ int main(int argc, char** argv) {
         bool running = true, dirty = true, fullscreen = false;
 
         // Démarrage du jeu (comme l'original : maup.exe passe la main à la logique, qui lance une
-        // nouvelle partie — service 40, lecture de SAUP.MAU — dessine le lieu de départ et l'interface,
+        // nouvelle partie — service 40, état de départ (GameState) — dessine le lieu de départ et l'interface,
         // fait un fondu (0x25D5) puis lance la musique du lieu). L'écran titre Atari précède.
-        bool waiting_title = !viewer_only && !pack.start_state().empty();
+        bool waiting_title = !viewer_only && !test_start.wanted();
         Uint32 fade_start = 0;                     // 0 = pas de fondu en cours
         // générique Atari (src/intro.cpp) ; à défaut, image fixe du titre
         std::unique_ptr<Intro> intro;
@@ -610,9 +709,14 @@ int main(int argc, char** argv) {
         std::unique_ptr<Game> game;
         Uint32 game_clock = 0;
         bool fresh_game = false;                    // touche N sur l'écran titre : nouvelle partie
-        auto new_game = [&]() {
+        // `prepare` règle la partie avant son démarrage (mode de test)
+        auto new_game = [&](const std::function<void(Game&)>& prepare = {}) {
+            const bool stopped = game && game->clock_stopped;
+            audio.stop();
             game = std::make_unique<Game>(pack, pack_dir, &music);
             game->load_save = !fresh_game;
+            game->clock_stopped = stopped;
+            if (prepare) prepare(*game);
             // voix des personnages : le service 30 donne la hauteur de voix (w[2], signée) ; on prend le
             // locuteur possible de cette réplique qui a cette hauteur (table de maup.exe, ordre du menu)
             game->on_voice = [&](int k, const std::vector<uint16_t>& w) {
@@ -651,10 +755,94 @@ int main(int argc, char** argv) {
             spoken = v.text;                                       // texte d'interface : muet
             dirty = true;
         };
+        // fenêtre de test (F9), créée à la première ouverture
+        DebugPanel panel(pack);
+        Screen panel_scr(DebugPanel::kWidth, DebugPanel::kHeight);
+        SDL_Window* panel_win = nullptr;
+        SDL_Renderer* panel_ren = nullptr;
+        SDL_Texture* panel_tex = nullptr;
+        bool panel_open = false;
+        auto show_panel = [&](bool on) {
+            if (on && !panel_win) {
+                int x = 0, y = 0, w = 0, h = 0;
+                SDL_GetWindowPosition(win, &x, &y);
+                SDL_GetWindowSize(win, &w, &h);
+                SDL_Rect area{0, 0, 1920, 1080};
+                SDL_GetDisplayUsableBounds(std::max(0, SDL_GetWindowDisplayIndex(win)), &area);
+                const int pw = DebugPanel::kWidth * 3 / 2, ph = DebugPanel::kHeight * 3 / 2;
+                panel_win = SDL_CreateWindow("Maupiti Island - test", std::max(area.x, std::min(x + w + 8, area.x + area.w - pw)),
+                                             std::max(area.y + 32, y), pw, ph, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN);
+                if (panel_win) panel_ren = SDL_CreateRenderer(panel_win, -1, SDL_RENDERER_ACCELERATED);
+                if (panel_ren) {
+                    panel_tex = SDL_CreateTexture(panel_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
+                                                  DebugPanel::kWidth, DebugPanel::kHeight);
+                    SDL_RenderSetLogicalSize(panel_ren, DebugPanel::kWidth, DebugPanel::kHeight);
+                }
+                if (panel_tex) SDL_SetTextureScaleMode(panel_tex, SDL_ScaleModeLinear);
+            }
+            panel_open = on && panel_tex;
+            if (panel_win) { if (panel_open) SDL_ShowWindow(panel_win); else SDL_HideWindow(panel_win); }
+            dirty = true;
+        };
+        panel.restart = [&](const GameState& s, const std::vector<Game::Summon>& summons, int person) {
+            new_game([&](Game& g) { g.from = s; g.summons = summons; g.interrogate = person; });
+            fade_start = 0;
+        };
+        panel.say = [&](int text, int person) {
+            std::string dir = std::to_string(person) + "_" + kNames[person];
+            for (auto& ch : dir) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            char name[16];
+            std::snprintf(name, sizeof name, "%03d.ogg", text - 1138);
+            if (!audio.play(voices_dir() / dir / name)) audio.play(missing_voice());
+        };
+        if (test_start.wanted()) new_game([&](Game& g) { test_start.apply(g, pack); });
+        if (test_mode) show_panel(true);
+        // contrôle : MAUPITI_PANEL="x,y;x,y…" clique dans la fenêtre de test (repère 480x400), un clic toutes les 300 ms
+        std::vector<std::array<int, 2>> auto_clicks;
+        if (const char* e = std::getenv("MAUPITI_PANEL"))
+            for (int x, y, n; std::sscanf(e, "%d,%d%n", &x, &y, &n) == 2; e += n + (e[n] == ';')) auto_clicks.push_back({x, y});
+        size_t next_click = 0;
         while (running) {
+            if (panel_open && next_click < auto_clicks.size() && SDL_GetTicks() > 1500 + 300 * next_click) {
+                int w = 0, h = 0;
+                SDL_GetWindowSize(panel_win, &w, &h);
+                SDL_Event c{};
+                c.type = SDL_MOUSEBUTTONDOWN;
+                c.button.windowID = SDL_GetWindowID(panel_win);
+                c.button.button = SDL_BUTTON_LEFT;
+                c.button.x = auto_clicks[next_click][0] * w / DebugPanel::kWidth;
+                c.button.y = auto_clicks[next_click][1] * h / DebugPanel::kHeight;
+                ++next_click;
+                SDL_PushEvent(&c);
+            }
             SDL_Event e;
             while (SDL_PollEvent(&e)) {
                 if (e.type == SDL_QUIT) running = false;
+                // événements de la fenêtre de test (deux fenêtres : le système demande la fermeture de chacune)
+                const Uint32 pid = panel_win ? SDL_GetWindowID(panel_win) : 0;
+                if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_CLOSE) {
+                    if (pid && e.window.windowID == pid) show_panel(false);
+                    else running = false;
+                    continue;
+                }
+                if (pid && e.type == SDL_MOUSEMOTION && e.motion.windowID == pid) {
+                    SDL_ShowCursor(SDL_ENABLE);
+                    continue;
+                }
+                if (pid && e.type == SDL_MOUSEWHEEL && e.wheel.windowID == pid) { panel.wheel(e.wheel.y); continue; }
+                if (pid && (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) && e.button.windowID == pid) {
+                    if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {  // déjà en coordonnées logiques
+                        panel.click(e.button.x, e.button.y);
+                        dirty = true;
+                    }
+                    continue;
+                }
+                if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_F9) { show_panel(!panel_open); continue; }
+                if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_F10) {
+                    panel.show_zones = !panel.show_zones;
+                    dirty = true;
+                    continue;
+                }
                 const bool fkey = e.type == SDL_KEYDOWN && e.key.keysym.sym >= SDLK_F1 && e.key.keysym.sym <= SDLK_F8;
                 if (fkey) {                                    // pages du navigateur de médias
                     page = static_cast<int>(e.key.keysym.sym - SDLK_F1);
@@ -786,10 +974,12 @@ int main(int argc, char** argv) {
                 SDL_ShowCursor(SDL_ENABLE);                    // hors partie : curseur du système
             if (game && page == 0) {                           // partie : horloge, tranche de logique, affichage
                 const Uint32 now = SDL_GetTicks();
+                panel.tick(*game);
                 game->update(now - game_clock);
                 game_clock = now;
                 if (game->changed() || dirty) {
                     game->render(scr);
+                    if (panel_open || panel.show_zones) panel.overlay(scr, *game);
                     SDL_UpdateTexture(tex, nullptr, scr.pixels().data(), kScreenW * 4);
                     SDL_SetWindowTitle(win, "Maupiti Island");
                     dirty = false;
@@ -864,7 +1054,22 @@ int main(int argc, char** argv) {
             }
             SDL_RenderCopy(ren, big, nullptr, &dst);
             SDL_RenderPresent(ren);
+            if (panel_open) {
+                static Uint32 last_panel = 0;
+                if (const Uint32 now = SDL_GetTicks(); now - last_panel >= 100) {      // 10 fois par seconde
+                    last_panel = now;
+                    panel.draw(panel_scr, game.get());
+                    SDL_UpdateTexture(panel_tex, nullptr, panel_scr.pixels().data(), DebugPanel::kWidth * 4);
+                    SDL_SetRenderDrawColor(panel_ren, 16, 22, 30, 255);
+                    SDL_RenderClear(panel_ren);
+                    SDL_RenderCopy(panel_ren, panel_tex, nullptr, nullptr);
+                    SDL_RenderPresent(panel_ren);
+                }
+            }
         }
+        if (panel_tex) SDL_DestroyTexture(panel_tex);
+        if (panel_ren) SDL_DestroyRenderer(panel_ren);
+        if (panel_win) SDL_DestroyWindow(panel_win);
         SDL_DestroyTexture(big);
         SDL_DestroyTexture(tex);
         SDL_DestroyRenderer(ren);

@@ -1,6 +1,6 @@
 Maupiti Island - portage Windows (version de test)
 
-Lancement : double-clic sur maupiti.exe, dans ce dossier (le jeu cherche pack\ et voix\ à côté).
+Lancement : double-clic sur maupiti.exe, dans ce dossier (le jeu cherche data\ et voix\ à côté).
 Windows SmartScreen peut bloquer l'exe (non signé) : « Informations complémentaires », puis
 « Exécuter quand même ».
 

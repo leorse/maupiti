@@ -18,7 +18,7 @@ namespace maupiti::logic {
 class Host {
 public:
     // dir : dossier des fichiers de la version PC utilisés par la logique (pack/pc : maupiti1.img, maup.img,
-    // G1.CON … G6.CON, SAUP.MAU)
+    // G1.CON … G6.CON)
     explicit Host(const std::filesystem::path& dir);
     bool ok() const { return ok_; }
     const std::string& error() const { return error_; }
@@ -34,6 +34,11 @@ public:
     std::function<void(int, int, uint32_t, uint32_t)> on_load;
     // Charge un bloc de ressource comme le chargeur de maup.exe (rend sa taille)
     uint32_t load_resource(int id, int sub, uint32_t dest);
+    // Nouvelle partie (service 40) : contenu de DS:0x166 (GameState::to_logic)
+    std::function<std::vector<uint8_t>()> new_game;
+    // La logique lit la souris : adresse où elle reprendra dans la fonction qui attend un clic (segment 0
+    // seulement, 0 sinon) et adresse linéaire du cadre (BP) de cette fonction
+    std::function<void(uint16_t, uint32_t)> on_poll;
     // Trace de chaque appel (n, mots)
     std::function<void(int, const std::vector<uint16_t>&)> on_trace;
 
@@ -57,6 +62,11 @@ public:
         cpu_.ww(tick_addr(), static_cast<uint16_t>(cpu_.rw(tick_addr()) + 0x200));
     }
     void click(int x, int y, int button = 1);
+    struct Input { int x = 0, y = 0, button = 0; };
+    Input read_input();                                  // souris ; le clic lu est consommé
+    int random(int lo, int hi);                          // hasard entre deux bornes incluses
+    std::function<void(uint8_t)> on_trap;                // interruptions 0xFC, 0xFD (bridge.hpp)
+    bool idle() const { return pending_clicks_.empty(); }   // tous les clics ont été lus
     // tranche d'exécution sans arrêt sur l'attente (jeu interactif)
     void run_slice(uint64_t steps) { cpu_.run(steps); }
     bool waiting() const { return idle_polls_ >= 3; }   // la logique attend une action
@@ -65,6 +75,7 @@ public:
 
 private:
     void on_int(x86::Cpu& c, uint8_t n);
+    void next_click();
     void dos();
     uint32_t service(int n, const std::vector<uint16_t>& w);
     std::vector<uint8_t> read_resource(int id, int sub) const;

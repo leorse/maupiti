@@ -255,7 +255,8 @@ Pack::Pack(const fs::path& dir) {
         int res = 0, room = 0;
         while (lf >> res >> room) lieux_.emplace_back(res, room);
     }
-    if (fs::exists(dir / "start.sav")) start_ = read_file(dir / "start.sav");
+    start_ = GameState::from_atari(read_file(dir / "atari" / "arc23" / "entry000.bin"));
+    tables_ = LogicTables(read_file(dir / "atari" / "arc09" / "entry000.bin"));
     // polices Atari si présentes (comme la version Atari), sinon celles de maup.exe
     if (auto f = load_atari_font(dir / "atari" / "arc01" / "entry000.bin")) font8_ = std::move(*f);
     else font8_ = load_font(dir / "font8.fnt");

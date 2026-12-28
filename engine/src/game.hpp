@@ -7,12 +7,15 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
+#include "logic/bridge.hpp"
 #include "logic/host.hpp"
 #include "pack.hpp"
 #include "screen.hpp"
+#include "state.hpp"
 
 namespace maupiti {
 
@@ -33,7 +36,7 @@ public:
     bool cursor_drawn() const { return cursor_hide_ == 0 && cursor_shape_ >= 0 && cursor_shape_ <= 8 && cursor_shape_ != 5; }
     void render(Screen& scr) const;                 // écran de travail avec la palette courante
     bool changed() { const bool c = changed_; changed_ = false; return c; }
-    // état du jeu (DS:0x166, mots little-endian) : lieu, heure (depuis le 30.01 à 12 h), tranches de 10 min, forme
+    // état du jeu (DS:0x166, mots little-endian) : lieu, demi-heure (GameTime), pas de 5 minutes, forme
     std::array<int, 4> state() {
         std::array<int, 4> s{};
         for (int i = 0; i < 4; ++i) s[i] = host_.cpu().rw(host_.zone() + 2 * i);
@@ -51,7 +54,50 @@ public:
     bool blocked() const { return markers_moving_ || speaking_; }
     int time_scale = 1;                             // tests : accélération de l'horloge du jeu
 
+    // --- mode de test (debug.cpp) ---
+    std::optional<GameState> from;                  // état de départ au lieu d'une nouvelle partie (avant start())
+    struct Summon { int half_hour, person, room; };
+    std::vector<Summon> summons;                    // personnages convoqués (avant start())
+    int interrogate = -1;                           // personne à interroger dès que possible (présente dans le lieu)
+    bool clock_stopped = false;                     // le temps ne s'écoule plus
+    bool original_travel = false;                   // déplacements de la logique d'origine (comparaison ; avant start())
+    GameState live();                               // état courant de la partie
+    void set_live(const GameState& s);
+    struct Talk {                                   // interrogatoire en cours
+        bool active = false, refuses = false;       // refuses : ne répond plus sans argent, coups ou objet
+        int person = -1, question = 0, item = 0, text = -1, mood = 0, pressure = 0;
+    };
+    const Talk& talk() const { return talk_; }
+    std::array<int, 2> mouse_position() const { return {mouse_x_, mouse_y_}; }
+
 private:
+    Talk talk_;
+    void on_wait(uint16_t where, uint32_t frame);
+    void read_talk(uint32_t frame);
+    void find_talk();
+
+    // --- déplacements (travel.cpp) ---
+    logic::Task<> travel(int exit);                 // ligne 0-5 du menu « Aller »
+    logic::Task<> pick_zone();
+    logic::Task<> message(int text);
+    void leave_room(GameState& s, int to);
+    void end_with(int kind, int text);
+    void set_cursor(int shape, int speed);
+    int person_room(int half_hour, int person) const;             // avec les convocations du mode de test
+    // variables de la logique d'origine (décalage dans son segment de données)
+    uint32_t ds(int at) const { return host_.zone() - 0x166 + static_cast<uint32_t>(at); }
+    uint8_t ds8(int at) { return host_.cpu().rb(ds(at)); }
+    int ds16(int at) { return static_cast<int16_t>(host_.cpu().rw(ds(at))); }
+    void set_ds8(int at, int v) { host_.cpu().wb(ds(at), static_cast<uint8_t>(v)); }
+    void set_ds16(int at, int v) { host_.cpu().ww(ds(at), static_cast<uint16_t>(v)); }
+    // service du moteur, paramètres dans l'ordre où la logique les empile
+    uint32_t call_service(int n, std::initializer_list<int> args) {
+        std::vector<uint16_t> w(args.begin(), args.end());
+        std::reverse(w.begin(), w.end());
+        return service(n, w);
+    }
+
+    void summon_in_tables(uint32_t dest, uint32_t size);
     uint32_t service(int n, const std::vector<uint16_t>& w);
     void fill(int x1, int y1, int x2, int y2, uint8_t c);
     void line(int x0, int y0, int x1, int y1, uint8_t c);
@@ -91,6 +137,7 @@ private:
 
     const Pack& pack_;
     logic::Host host_;
+    logic::Bridge bridge_{host_};
     AtariMusic* music_;
     std::filesystem::path atari_dir_;
     bool ok_ = false;
@@ -107,10 +154,6 @@ private:
     Palette pal_{};
     std::array<Palette, 3> pal_set_{};              // palettes A, B, C de l'écran courant (choisies selon l'heure)
     bool pal_set_ok_ = false;
-    // palette du décor selon l'heure, comme l'Atari ($D14A / $D232) : C (celle de l'image) le jour, A au
-    // crépuscule, B la nuit, avec des mélanges par pas de 5 minutes ; horaires propres aux intérieurs.
-    // hours = heures depuis le 30.01 à 12 h (état [0x168]), minutes lues dans l'état ([0x16A], tranches de 10 min)
-    Palette time_palette(int ctx, int hours);
     std::vector<Image> atari_entry(int arc, int entry) const;
     // image Atari équivalente à une image PC chargée par la logique : ressource PC n -> archive Atari map[n]
     // (map.bin), même sous-bloc, même rang dans le bloc ; nullptr si aucune (ou géométrie trop différente)

@@ -190,9 +190,10 @@ valider : tout ce qu'il avait trouvé y figure. Restent 61 répliques issues des
   4. services 47/46 : musique du lieu (service 47 : cabine = musique 15 ou 16 en alternance ;
      lieux 0x1E et 0x1F : cycles 20-23 et 24-26) ;
   5. service 11 = proposer une **partie sauvegardée** (`SAUVEMAU.00x`) ; absente → on continue.
-* État (`DS:0x166`, mots little-endian) : `[0x166]` lieu, `[0x168]` heure = **heures depuis le 30.01
-  à 12 h**, `[0x16A]` tranches de 10 minutes, `[0x16C]` forme 0-99. Départ : lieu 26 (la cabine,
-  ressource 25 = `G6` rang 2 = Atari arc 49), 20 h → **31.01, 8 h 00 AM**, forme 75.
+* État (`DS:0x166`, mots little-endian) : `[0x166]` lieu, `[0x168]` heure = **demi-heures depuis le
+  31.01 à 0 h** (20 = 10:00, fin à 94 = le 1er à 23:00), `[0x16A]` pas de 5 minutes (0-5), `[0x16C]` forme 0-99. Départ : lieu 26 (la cabine,
+  ressource 25 = `G6` rang 2 = Atari arc 49), **31.01, 10 h 00**, confiance 50, forme 79. Le moteur lit
+  l'état de départ dans l'archive Atari 23 (`engine/src/state.cpp`, champs dans `state.hpp`), plus dans `SAUP.MAU`.
 * Le service 9 reçoit des numéros de texte **à partir de 1** (`maup.exe` retranche 1).
 * Panneau (relevé sur les appels du service 9 : couleur, largeur, x, y ; ombre noire décalée d'un pixel) :
   lampe = personnages présents ou texte 35 « Vous êtes SEUL » (x 276, y 50, largeur 30, centré) ;
@@ -358,7 +359,7 @@ réécrite fonction par fonction en C++, chacune comparée à l'originale, jusqu
   octets de paramètres de chaque service dans les enveloppes Pascal, services de données (3/4/5, 31/32/33, 7,
   15, 21, 25, 28, 38, 40, 11) ; les autres sont délégués au jeu (`on_service`).
 * Données : `pack/pc/` (`build_pack.py`) : `maupiti1.img`, `maup.img` (tables des ressources), `G*.CON`,
-  `SAUP.MAU`, `DEMOFR.MAU`.
+  `DEMOFR.MAU`.
 * **Validation** : `maupiti --pack out/pack --logique N trace.txt` (hasard figé) contre l'oracle Python
   (`out/re/trace_py.py`) : **219 852 appels de services identiques**, du démarrage jusqu'à l'attente d'une
   action (7,2 millions d'instructions, 0,17 s).
@@ -395,7 +396,7 @@ désassemblage : `out/re/maup_services.asm`.
 | 18 | transition d'écran (7 modes, `07AB:0008`) ; applique la palette courante de la logique (16 mots ST à `w12:w13`) ; effet non reproduit (immédiat) |
 | 26 | écran d'interrogatoire (ressource 0x22) : bloc 0 = fond, bloc 3 × personnage + 1 = buste (décalage 0x1C, -1), + 3 = morceau ; personnage `w8` ; le moteur dessine **l'archive Atari 15** (même structure) |
 | 30 | (suite) la voix d'origine est **bloquante** : la logique attend la fin de la réplique (texte affiché), au moins 60 ms par caractère |
-| 42 | palette selon l'heure (`02DB:1A13`), w4 = lieu + 1, w6 = heures depuis le 30.01 à 12 h. **Moteur : règle Atari** (`$D14A` → `$D232`), par pas de 5 minutes (minutes : `[0x16A]`) : palette C (celle de l'image, `$D3C4`) le jour, A (`$D3E4`) au crépuscule, B (`$D404`) la nuit ; mélanges `(p1 × (8 − k) + p2 × k) / 8` par composante. Extérieurs : nuit avant 5 h, B→A 5 h-6 h 20, A→C 6 h 20-7 h 35, jour jusqu'à 19 h 05, C→A jusqu'à 19 h 45, A→B jusqu'à 22 h 10. Intérieurs (`$D210`[lieu] ≠ 0, à partir de 7 h 35) : jour jusqu'à 21 h, C→A jusqu'à 22 h 20, A→B jusqu'à 22 h 55. (`maup.exe` : 8-18 h A, 6-8 h et 18-20 h B, nuit C — faux pour l'Atari) |
+| 42 | palette selon l'heure (`02DB:1A13`), w4 = lieu + 1, w6 = demi-heures depuis le 31.01 à 0 h. **Moteur : règle Atari** (`$D14A` → `$D232`), par pas de 5 minutes (minutes : `[0x16A]`) : palette C (celle de l'image, `$D3C4`) le jour, A (`$D3E4`) au crépuscule, B (`$D404`) la nuit ; mélanges `(p1 × (8 − k) + p2 × k) / 8` par composante. Extérieurs : nuit avant 5 h, B→A 5 h-6 h 20, A→C 6 h 20-7 h 35, jour jusqu'à 19 h 05, C→A jusqu'à 19 h 45, A→B jusqu'à 22 h 10. Intérieurs (`$D210`[lieu] ≠ 0, à partir de 7 h 35) : jour jusqu'à 21 h, C→A jusqu'à 22 h 20, A→B jusqu'à 22 h 55. (`maup.exe` : 8-18 h A, 6-8 h et 18-20 h B, nuit C — faux pour l'Atari) |
 | 27 | carte de l'île (filature, `0159:0FF3`) : ressource 0x23 chargée à `w2:w3`, bloc 0 = carte (sa palette va dans les trois palettes A, B, C), bloc `w4`+1 = portrait de la personne suivie au décalage (-82, -26) ; rend DX:AX = 0x00C4:0x000B. Équivalent Atari : archive 14 (entrée 0 = carte, mêmes rangs) |
 | 17 | marqueurs de la carte (`02DB:0B16`) : formes 7 et 8 du curseur (planche, (128,36) et (176,36), 16×12), dessinées à l'écran ; marqueur `w10` (0/1), `w8` ≠ 0 : l'effacer ; cible (x `w2`, y `w0`), départ (x `w6`, y `w4`) ou, si `w4` = -1, l'ancienne cible ; quand les deux ont une cible, ils s'y déplacent d'un point par pas (`[0x63D]` = 1) et la logique attend |
 | 41 | changement d'heure (`02DB:18AF`) : palette A, B ou C de l'écran courant selon (`w2` / 2) mod 24, avec fondu ; `maup.exe` garde les trois palettes en `0x79E`/`0x7BE`/`0x7DE` (remplies par le décor, ou par la carte) ; moteur : même règle Atari que le service 42 |
@@ -405,7 +406,7 @@ désassemblage : `out/re/maup_services.asm`.
 | 10, 16, 19 | non écrits / approchés : cadres (10), palette + tremblement d'écran (16), recopie 32×32 à l'écran (19 : tout l'écran est recopié) |
 | 47 | son du contexte `[0x66B]` (ressource du lieu, 0x1F carte, 0x20 interrogatoire), comme le moteur Atari (`$BA48`) : code de la table `$BAF0`. Cas général : **pas de morceau** — la « banque » n'est qu'un jeu de sons : `$15C` banque, `$13C(0x41)`, séquence d'ambiance du lieu (entrée 2 de son archive) par `$158` si elle existe, `$154` (échantillon numérisé 0x90 d'entrée dans le lieu). Cabine (0x19) : ce cas la 1re fois (ambiance très faible : pas de musique), puis bruitages 0x21 / 0x1E en alternance + `$13C(0x44)`. `$FE` (carte) : bruitages 0x22-0x26 à tour de rôle ; `$FF` : 0x27, 0x1F, 0x28, 0x29 ; `$FD`/`$FC` : rien |
 | 48 | jingle : bruitages 0x1D / 0x20 en alternance (Atari `$B88C` ; PC pistes 17/18), sauf après l'entrée en cabine ; 45 : arrêt |
-| 46 | heure à l'entrée dans un lieu (demi-heures depuis le 30.01 à 12 h) = Atari `$BB12` : séquence de la banque du lieu selon l'heure (`$BB8E`[code] → liste `$BB9C` de couples seuil / séquence, `$164`, par-dessus l'ambiance) ; heures 0x23, 0x28, 0x2B, 0x4B, 0x5A (`$BBFC`) : une fois, bruitage n + 14 dans les lieux 0-6 et 12 ; sinon 1 fois sur 8 : bruitage d'ambiance suivant de `$BC5E` (42-47) par `$144` ; heure 0x45 : échantillon 0x83 (`$B906`, une fois) |
+| 46 | heure à l'entrée dans un lieu (demi-heures depuis le 31.01 à 0 h) = Atari `$BB12` : séquence de la banque du lieu selon l'heure (`$BB8E`[code] → liste `$BB9C` de couples seuil / séquence, `$164`, par-dessus l'ambiance) ; heures 0x23, 0x28, 0x2B, 0x4B, 0x5A (`$BBFC`) : une fois, bruitage n + 14 dans les lieux 0-6 et 12 ; sinon 1 fois sur 8 : bruitage d'ambiance suivant de `$BC5E` (42-47) par `$144` ; heure 0x45 : échantillon 0x83 (`$B906`, une fois) |
 | 10 | panneau (0159:0490) : tuiles 16×36 de la planche (gauche 160,0 / milieu 144,0 répété / droite 176,0 ; w10 ≠ 0 : 208 / 192 / 224), x w4, y w6, largeur w8 ; texte 9 sans table (pointeur −1) : nombre p0 (pourcentage d'indices) |
 | couleurs | les n° de couleur passés par la logique (textes 9, traits 39, points 8) sont dans l'ordre VGA de maup.exe (4 bits inversés) : convertis vers l'ordre Atari |
 | jingle / fouille | joués par-dessus l'ambiance (appels du pilote sans remise à zéro) et arrêtés comme l'Atari par `$17E` (canaux 0 et 2) : au retour au décor (service 24) et au 2e effacement du cadran (fin de fouille) |
@@ -462,3 +463,17 @@ l'exécute en temps réel, calé sur la mémoire du pilote son émulé (`AtariSo
 f.bmp` avec `MAUPITI_INTRO_MS="t1;t2;…"` capture des instants (pilote hors ligne ; `MAUPITI_DEBUG` trace
 l'instant de chaque commande). Script terminé ≈ 50 s ; les attentes de la commande 16 (boucles de calcul,
 musique en cours) restent à vérifier.
+
+## 17. Réécriture de la logique, fonction par fonction
+* **Pont** (`engine/src/logic/bridge.hpp`) : une fonction de `MAUPITI1.EXE` est remplacée par une coroutine C++ ; elle
+  peut encore appeler des fonctions d'origine, et l'état du jeu reste en `DS:0x166` (`GameState`).
+* **Déplacements** : `0x97CE` (Atari : archive 6, `$CDC2`, mêmes constantes) → `engine/src/travel.cpp`.
+  Blocs 6 (texte), 7 (destination ; 101-254 : fin de partie, 255 : choix sur écran) et 8 (durée, 60 = 5 minutes ;
+  forme perdue = durée / 96), six lignes par lieu ; `DS:0xA79` = nombre de lignes ouvertes par lieu.
+  Choix sur écran : 0x113-0x116 (zone → lieu) ; portes à clef : 0x1B2-0x1B7 (lieu, zone, heures, objet).
+  À l'arrivée : objets qui apparaissent ou manquent (0x125-0x128 ; partie finie si le joueur a pris l'objet), puis, si
+  quelqu'un est passé depuis la dernière visite (`DS:0xAB5`, 30 mots), tout est refermé et chaque ouverture oubliée
+  coûte 2 points de confiance.
+  Écart avec le guide : plage Sud → embarcadère dure 14 minutes dans la table Atari, 20 selon le guide.
+* **Contrôle** : `maupiti --controle-trajets P/N` rejoue chaque trajet avec l'original puis avec la réécriture et compare
+  les variables et l'image (environ une minute avec sept processus, P de 0 à 6 et N = 7).

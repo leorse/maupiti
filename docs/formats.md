@@ -214,7 +214,9 @@ Déduit par comparaison d'octets avec la version PC et par la forme des données
 | 0, 2, 6 | code et données de programme (différent du PC) |
 | 9 | logique du jeu (correspond en partie au bloc « logique » du PC) |
 | 1 | code de démarrage 68000 (destination `$73DE8`) |
-| 3, 5, 12, 19, 23 | tables / état initial (23 ≈ `SAUP.MAU`) |
+| 3, 5, 12, 19 | tables |
+| 9 | tables de la logique (516 blocs, grand-boutiste) : lu par `engine/src/logic_tables.cpp` |
+| 23 | état de départ : mêmes champs que `SAUP.MAU`, les cinq premiers mots en ordre inverse, drapeaux sur un mot ; lu par `engine/src/state.cpp` |
 | 4, 18 | échantillons longs (présentation ? musique numérisée ?) |
 | 7, 8 | **textes** (table + données) |
 | 10, 13, 14/56, 15/57, 20, 21, 22 | images : interface, portraits, sprites, objets |

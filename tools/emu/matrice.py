@@ -57,9 +57,9 @@ def main():
     table(md, "Votre avis sur… (bloc 4 ; Marie et Lucie : bloc 5)", 11, persons + ["Marie", "Lucie"],
           lambda r, c: said(w4[c * 9 + r]) if r < 9 else said(w5[(r - 9) * 9 + c]))
     table(md, "Sujets de conversation (bloc 5)", 20, subjects, lambda r, c: said(w5[(r + 2) * 9 + c]))
-    def when(r):                                   # heure de jeu 20 + r = heures depuis le 30.01 à 12 h
-        a = r + 20 + 12
-        return f"{['30.01', '31.01', '01.02', '02.02', '03.02'][a // 24]} {a % 24} h"
+    def when(r):                                   # heure de jeu 20 + r = demi-heures depuis le 31.01 à 0 h
+        a = r + 20
+        return f"{['31.01', '01.02'][a // 48]} {a % 48 // 2:02d}:{a % 2 * 30:02d}"
     w3 = words(B[3])
     table(md, "Que faites-vous là ? (bloc 3 : selon l'heure du jeu)", len(w3) // 9,
           [when(r) for r in range(len(w3) // 9)], lambda r, c: said(w3[r * 9 + c]))

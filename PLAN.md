@@ -13,7 +13,7 @@ Chaque étape produit un résultat vérifiable avant de passer à la suivante.
 | 6 | Reprogrammation du jeu, morceau par morceau | **en cours, jouable** : moteur hybride (logique PC d'origine exécutée par un 8086 intégré) ; la plupart des services graphiques écrits avec les graphismes Atari ; animations des décors faites ; reste transitions, police Atari (voir « État de l'adaptation ») |
 | 7 | Son : **musique et bruitages Atari** (demande explicite), nouvelles voix | **en cours** : pilote son Atari émulé ; ambiances des lieux, séquences horaires, jingles, bruitage de fouille déclenchés comme le moteur Atari ; voix des personnages (OGG) ; bruitages d'ambiance relancés par les animations ; reste quelques services son |
 | 8 | Finitions (options, sous-titres, filtres) | à faire |
-| 9 | Distribution (exe + assistant d'extraction) | à faire |
+| 9 | Distribution (exe + assistant d'extraction) | **en cours** : extraction par le moteur au premier lancement ; reste l'exécutable distribuable |
 
 ## Feuille de route (décidée le 25 décembre 2026)
 
@@ -88,8 +88,7 @@ les graphismes et les sons de la version Atari ST. Détail des services : `docs/
   * 5 répliques sans personnage.
   * Une partie complète, jusqu'aux fins.
 * **Étape 8** : options, sous-titres, filtres d'affichage.
-* **Étape 9** : extraction des données au premier lancement (aujourd'hui le moteur lit `out/pack`), exécutable
-  distribuable.
+* **Étape 9** : exécutable distribuable (extraction des données au premier lancement : faite, `engine/src/extract.cpp`).
 
 ## Étape 1 — résultat
 * `tools/extract_atari.py` : 603 entrées extraites (set1), 317/317 pistes saines.
@@ -149,3 +148,13 @@ les graphismes et les sons de la version Atari ST. Détail des services : `docs/
   catalogue des sons générés : `out/tts/catalogue.md` (`tools/tts/catalog.py`).
 * Reste (après l'étape 4) : locuteur de chaque réplique, une voix par
   personnage, lexique de prononciation, génération complète et contrôle.
+
+## Étape 8 — tout Atari, tout en C++ (décidé le 27/12/2026)
+But : les seules disquettes Atari, sans fichier PC ni émulation (logique 8086, pilote de son 68000).
+* **Fait** : état de départ (archive 23), temps et éclairage (l'unité est la demi-heure : la nuit tombait trop tôt),
+  lecture de toutes les tables de la logique (archive 9), mode de test (F9, voir `engine/README.md`) ;
+  déplacements (`engine/src/travel.cpp` : menu « Aller », choix sur écran, portes à clef, marée, objets volés,
+  tiroirs laissés ouverts), comparés à l'original sur 614 trajets, sans différence.
+* **Reste** : actions, objets et inventaire ; emplois du temps et filature ; interrogatoires ; énigmes,
+  dangers, fins et questionnaire ; textes lus sur l'Atari ; pilote de son ; puis retrait des émulateurs et des
+  fichiers PC.

@@ -1,8 +1,8 @@
 # Construction avec MSYS2 (environnement UCRT64) : g++ et SDL2.
 #   pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-SDL2
 #   make            -> build/maupiti.exe
-#   make run        -> lance la visionneuse sur ../out/pack
-#   make dist       -> ../dist/Maupiti : dossier à copier sur un autre PC (exe, DLL, paquet, voix .ogg)
+#   make run        -> lance le jeu (données dans ../data, extraites de ../originals au besoin)
+#   make dist       -> ../dist/Maupiti : dossier à copier sur un autre PC (exe, DLL, données, voix .ogg)
 #   make dist-zip   -> ../dist/Maupiti.zip
 
 CXX      ?= g++
@@ -28,7 +28,7 @@ SRC := $(wildcard src/*.cpp src/logic/*.cpp)
 M68KOBJ := build/m68kcpu.o build/m68kops.o build/m68kdasm.o build/softfloat.o
 OBJ := $(SRC:src/%.cpp=build/%.o) build/stb_vorbis.o $(M68KOBJ)
 BIN := build/maupiti.exe
-PACK ?= ../out/pack
+DATA ?= ../data
 
 all: $(BIN)
 
@@ -62,9 +62,9 @@ build:
 	mkdir -p build
 
 run: $(BIN)
-	$(BIN) --pack $(PACK)
+	cd .. && engine/$(BIN) --data "$(abspath $(DATA))"
 
-# Dossier autonome pour un autre PC. Le paquet est copié sans les voix d'essai (voice, voices, voice_chars) :
+# Dossier autonome pour un autre PC. Les données sont copiées sans les voix d'essai (voice, voices, voice_chars) :
 # la partie lit les voix .ogg du dépôt (../voix), placées dans voix/ à côté de l'exe. Les fichiers sont recopiés
 # par-dessus un dossier existant (rien n'est supprimé). Contient les données du jeu original : à garder pour soi.
 DIST      ?= ../dist/Maupiti
@@ -72,13 +72,13 @@ VOIX      ?= ../voix
 DIST_SKIP := voice voices voice_chars
 
 dist: $(BIN)
-	@test -d "$(PACK)" || { echo "paquet introuvable : $(PACK)"; exit 1; }
-	mkdir -p "$(DIST)/pack" "$(DIST)/voix"
+	$(BIN) --extract --data "$(DATA)" --originals ../originals
+	mkdir -p "$(DIST)/data" "$(DIST)/voix"
 	cp $(BIN) build/SDL2.dll build/libwinpthread-1.dll "$(DIST)/"
-	@for f in "$(PACK)"/* ; do \
+	@for f in "$(DATA)"/* ; do \
 	  n=$$(basename "$$f"); \
 	  case " $(DIST_SKIP) " in *" $$n "*) continue;; esac; \
-	  cp -r "$$f" "$(DIST)/pack/"; done
+	  cp -r "$$f" "$(DIST)/data/"; done
 	cp -r "$(VOIX)/personnages" "$(VOIX)/speakers.txt" "$(VOIX)/voix manquante.ogg" "$(DIST)/voix/"
 	cp LISEZMOI-dist.txt "$(DIST)/LISEZMOI.txt"
 	@du -sh "$(DIST)"

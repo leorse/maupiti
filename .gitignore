@@ -15,6 +15,7 @@ Lisez-Moi.txt
 
 # Sorties générées par les outils d'extraction / le build
 /out/
+/data/
 /build/
 
 # Python
@@ -33,3 +34,5 @@ sauvegardes/
 /dist/
 
 docs/guide-maupiti
+
+temp/

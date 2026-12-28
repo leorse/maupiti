@@ -19,15 +19,13 @@ Contenu du paquet (formats simples, little-endian) :
                             l'on remplit avec le dessin fixe du décor PC, converti vers la palette Atari
     lieux.txt               "<ressource> <lieu du paquet>" : n° de ressource décor utilisé par la logique
                             (lieu logique - 1, service 24 de maup.exe) -> index dans rooms.txt
-    start.sav               état de départ d'une nouvelle partie (SAUP.MAU, 2467 octets, little-endian :
-                            mot 0 = lieu, mot 1 = heure)
     atari/arcNN/entryKKK.bin  archives Atari telles qu'extraites : son (pilote 68000, tables, banques,
                             échantillons ; src/atari_sound.cpp) et médias du navigateur (portraits, objets,
                             documents, interface ; src/media.cpp)
     atari/map.bin           table MAP du chargeur Atari (n° de requête + $1E -> n° d'archive)
     pc/                     logique de la version PC, exécutée par le moteur en attendant sa réécriture
                             (src/logic) : maupiti1.img (MAUPITI1.EXE décompressé), maup.img (image de
-                            maup.exe : tables des ressources), G1.CON … G6.CON, SAUP.MAU, DEMOFR.MAU
+                            maup.exe : tables des ressources), G1.CON … G6.CON, DEMOFR.MAU
 """
 from __future__ import annotations
 
@@ -177,8 +175,6 @@ def main(argv):
             lieux.append(f"{where[key]} {i}")
     with open(os.path.join(pack, "lieux.txt"), "w") as f:
         f.write("\n".join(lieux) + "\n")
-    with open(os.path.join(pack, "start.sav"), "wb") as f:
-        f.write(open(os.path.join(pc_game, "SAUP.MAU"), "rb").read())
 
     # zones réservées des décors Atari (animations encore non décodées) -> dessin fixe du décor PC
     patched = write_patches(atari, os.path.join(os.path.dirname(pack), "pc", "images"), pack, rooms)
@@ -191,7 +187,7 @@ def main(argv):
     with open(os.path.join(snd, "map.bin"), "wb") as f:
         f.write(bytes(tables.archive_map))
     import shutil
-    for arc in (0, 1, 2, 3, 4, 5, 10, 11, 12, 13, 14, 15, 18, 19, 20, 21, 22, 54, 55, 60, 61, 62, 63, 64,
+    for arc in (0, 1, 2, 3, 4, 5, 9, 10, 11, 12, 13, 14, 15, 18, 19, 20, 21, 22, 23, 54, 55, 60, 61, 62, 63, 64,
                 *range(24, 53)):   # son, polices (0, 1), médias, lieux (ambiance : entrée 2 ; animations : 3)
         src = os.path.join(atari, f"arc{arc:02d}")
         if os.path.isdir(src):
@@ -207,7 +203,7 @@ def main(argv):
     hdr_par = struct.unpack("<H", exe[8:10])[0]
     with open(os.path.join(pcd, "maup.img"), "wb") as f:
         f.write(exe[hdr_par * 16:])
-    for name in ("G1.CON", "G2.CON", "G3.CON", "G4.CON", "G5.CON", "G6.CON", "SAUP.MAU", "DEMOFR.MAU"):
+    for name in ("G1.CON", "G2.CON", "G3.CON", "G4.CON", "G5.CON", "G6.CON", "DEMOFR.MAU"):
         shutil.copyfile(os.path.join(pc_game, name), os.path.join(pcd, name))
 
     # interface

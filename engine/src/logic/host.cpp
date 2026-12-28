@@ -107,8 +107,37 @@ uint64_t Host::run(uint64_t max_steps) {
 
 void Host::click(int x, int y, int button) { pending_clicks_.push_back({x, y, button}); idle_polls_ = 0; }
 
+// Clic suivant de la file dans l'enregistrement d'entrée, si la logique a lu le précédent
+void Host::next_click() {
+    if (be16(input) == 0 && !pending_clicks_.empty()) {
+        const auto c = pending_clicks_.front();
+        pending_clicks_.erase(pending_clicks_.begin());
+        set_be16(input + 2, static_cast<uint16_t>(c[0]));
+        set_be16(input + 4, static_cast<uint16_t>(c[1]));
+        set_be16(input, static_cast<uint16_t>(c[2]));
+        idle_polls_ = 0;
+    } else if (pending_clicks_.empty() && tick_per_read) {
+        if (++idle_polls_ >= 3) cpu_.stop = true;     // la logique attend une action
+    }
+}
+
+Host::Input Host::read_input() {
+    next_click();
+    const Input in{static_cast<int16_t>(be16(input + 2)), static_cast<int16_t>(be16(input + 4)), be16(input)};
+    set_be16(input, 0);
+    return in;
+}
+
+int Host::random(int lo, int hi) {
+    if (lo > hi) std::swap(lo, hi);
+    if (random_mode == 1) return lo;
+    rng_ = rng_ * 1103515245u + 12345u;
+    return lo + static_cast<int>((rng_ >> 16) % static_cast<uint32_t>(hi - lo + 1));
+}
+
 void Host::on_int(x86::Cpu& c, uint8_t n) {
     if (n == 0x21) { dos(); return; }
+    if ((n == 0xFC || n == 0xFD) && on_trap) { on_trap(n); return; }
     if (n != 0xFE) return;                    // autres interruptions : ignorées (comme l'oracle)
     const int svc = c.r[x86::AX];
     const uint16_t cx = c.r[x86::CX];
@@ -151,16 +180,14 @@ uint32_t Host::service(int n, const std::vector<uint16_t>& w) {
         if (w.size() < 2) return 0;
         const uint32_t a = ptr(w, 0);
         if (a == input + 2) {
-            if (be16(input) == 0 && !pending_clicks_.empty()) {
-                const auto c = pending_clicks_.front();
-                pending_clicks_.erase(pending_clicks_.begin());
-                set_be16(input + 2, static_cast<uint16_t>(c[0]));
-                set_be16(input + 4, static_cast<uint16_t>(c[1]));
-                set_be16(input, static_cast<uint16_t>(c[2]));
-                idle_polls_ = 0;
-            } else if (pending_clicks_.empty() && tick_per_read) {
-                if (++idle_polls_ >= 3) cpu_.stop = true;     // la logique attend une action
+            if (on_poll) {                    // cadres : enveloppe du service -> 0xFB6E (appel lointain) -> attente
+                const uint16_t ss = cpu_.s[x86::SS];
+                const uint16_t f = cpu_.rw(x86::Cpu::lin(ss, static_cast<uint16_t>(cpu_.r[x86::CX] - 6)));
+                const uint16_t back = cpu_.rw(x86::Cpu::lin(ss, static_cast<uint16_t>(f + 2)));
+                const uint16_t cs = cpu_.rw(x86::Cpu::lin(ss, static_cast<uint16_t>(f + 4)));
+                on_poll(cs == kEntryCs ? back : 0, x86::Cpu::lin(ss, cpu_.rw(x86::Cpu::lin(ss, f))));
             }
+            next_click();
         }
         const uint16_t v = be16(a);
         if (a == tick_addr() && tick_per_read) set_be16(a, static_cast<uint16_t>(v + 1));   // oracle
@@ -197,21 +224,17 @@ uint32_t Host::service(int n, const std::vector<uint16_t>& w) {
         return base + be16(base + 2 * w[0]);
     }
     case 21: {                                // hasard entre deux bornes incluses
-        int lo = static_cast<int16_t>(w[2]), hi = static_cast<int16_t>(w[0]);
-        if (lo > hi) std::swap(lo, hi);
-        if (random_mode == 1) return static_cast<uint16_t>(lo);
-        rng_ = rng_ * 1103515245u + 12345u;
-        return static_cast<uint16_t>(lo + static_cast<int>((rng_ >> 16) % static_cast<uint32_t>(hi - lo + 1)));
+        return static_cast<uint16_t>(random(static_cast<int16_t>(w[2]), static_cast<int16_t>(w[0])));
     }
     case 25:                                  // charger un bloc de ressource (w0 + 0x1E = id)
         load_resource(w[0] + 0x1E, w[2], ptr(w, 4));
         return 0;
     case 11: return on_service ? on_service(11, w) : 0;   // partie sauvegardée : fournie par le jeu
-    case 40: {                                // nouvelle partie : SAUP.MAU à l'adresse passée en SS:CX+4
+    case 40: {                                // nouvelle partie : état de départ à l'adresse passée en SS:CX+4
         const uint16_t cx = cpu_.r[x86::CX], ss = cpu_.s[x86::SS];
         const uint32_t dest = ((static_cast<uint32_t>(cpu_.rw(x86::Cpu::lin(ss, cx + 6))) << 16) |
                                cpu_.rw(x86::Cpu::lin(ss, cx + 4))) & 0xFFFFF;
-        const auto d = read_all(dir_ / "SAUP.MAU");
+        const auto d = new_game ? new_game() : std::vector<uint8_t>{};
         for (size_t i = 0; i < d.size() && i < 0x9A3; ++i) cpu_.wb(dest + static_cast<uint32_t>(i), d[i]);
         return 0;
     }

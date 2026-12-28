@@ -8,6 +8,7 @@
 #include <fstream>
 
 #include "jukebox.hpp"
+#include "lighting.hpp"
 
 namespace maupiti {
 
@@ -19,6 +20,9 @@ constexpr uint64_t kInstrPerMs = 4000;         // vitesse d'exécution de la log
 // couleur transparente de la planche des menus et du curseur : 2 pour maup.exe, dans son ordre VGA (bits
 // inversés) ; c'est la couleur 4 dans l'ordre Atari de nos images
 constexpr uint8_t kSkinClear = 4;
+constexpr int kLogicTables = 0x2A;             // ressource des tables de la logique (archive Atari 9)
+// endroits de la logique où elle attend un clic (adresse de retour, voir Host::on_poll)
+constexpr uint16_t kWaitMain = 0xE544, kWaitPerson = 0xDCA5, kWaitTalk = 0x8CB1;
 }  // namespace
 
 Game::Game(const Pack& pack, const std::filesystem::path& pack_dir, AtariMusic* music)
@@ -48,14 +52,18 @@ Game::Game(const Pack& pack, const std::filesystem::path& pack_dir, AtariMusic* 
             it = (it->first < dest + size && dest < it->first + it->second.size) ? loaded_.erase(it) : std::next(it);
         loaded_[dest] = {id, sub, size};
         if (id == 0x28 && sub == 0) text_table_ = dest;   // table des longueurs des textes (base des n°)
+        if (id == kLogicTables) summon_in_tables(dest, size);
         last_res_ = id;                                     // [0x65F] de maup.exe : dernière ressource chargée
     };
+    host_.new_game = [this]() { return (from ? *from : pack_.start_state()).to_logic(); };
+    host_.on_poll = [this](uint16_t where, uint32_t frame) { on_wait(where, frame); };
     host_.tick_per_read = false;
     ok_ = true;
 }
 
 bool Game::start() {
     if (!ok_) return false;
+    if (!original_travel) bridge_.replace(0x97CE, [this]() { return travel(ds16(0x44) - 1); });
     if (!host_.boot()) { error_ = host_.error(); return false; }
     host_.run_slice(20'000'000);                    // jusqu'à l'écran de départ
     return true;
@@ -64,7 +72,11 @@ bool Game::start() {
 void Game::update(uint32_t elapsed_ms) {
     if (!ok_) return;
     tick_acc_ += static_cast<double>(elapsed_ms) * time_scale;
-    while (tick_acc_ >= kTickMs) { tick_acc_ -= kTickMs; host_.tick(); ++ticks_; }
+    while (tick_acc_ >= kTickMs) {
+        tick_acc_ -= kTickMs;
+        if (!clock_stopped) host_.tick();
+        ++ticks_;
+    }
     // animations du décor : une étape par trame de l'Atari (50 Hz), même quand la logique attend
     anim_acc_ += elapsed_ms;
     if (anim_acc_ > 500) anim_acc_ = 500;
@@ -101,6 +113,70 @@ void Game::update(uint32_t elapsed_ms) {
 }
 
 void Game::click(int x, int y, int button) { host_.click(x, y, button); }
+
+GameState Game::live() {
+    const auto& m = host_.cpu().mem;
+    return GameState::from_logic(std::span(m).subspan(host_.zone(), GameState::kLogicSize));
+}
+
+void Game::set_live(const GameState& s) {
+    const auto d = s.to_logic();                    // les derniers octets n'appartiennent pas à GameState
+    std::copy(d.begin(), d.begin() + 0x99B, host_.cpu().mem.begin() + host_.zone());
+}
+
+// Convocations du mode de test : le personnage est dans ce lieu à cette demi-heure (table horaire de la logique)
+void Game::summon_in_tables(uint32_t dest, uint32_t size) {
+    uint32_t base = dest;                           // sur PC, 8 octets d'en-tête avant la table des tailles
+    if (host_.be16(base) != 516 * 2) base += 8;
+    if (host_.be16(base) != 516 * 2 || size < 0x1000) return;
+    for (const auto& s : summons)
+        host_.cpu().wb(base + host_.be16(base) + (s.half_hour - GameTime::kFirst) * LogicTables::kPersons + s.person,
+                       static_cast<uint8_t>(s.room));
+}
+
+// Écran d'interrogatoire (0x8A43) : paramètres dans son cadre de pile
+void Game::read_talk(uint32_t frame) {
+    auto& cpu = host_.cpu();
+    auto arg = [&](int k) { return static_cast<int16_t>(cpu.rw(frame + k)); };
+    talk_.active = true;
+    talk_.person = arg(0x16);
+    talk_.question = arg(0x1A);
+    talk_.item = arg(0x18);
+    if (talk_.question >= 1 && talk_.question <= 5) talk_.item %= LogicTables::kStride[talk_.question];
+    if (arg(0x1C) > 0) talk_.text = 1137 + arg(0x1C);
+    talk_.mood = arg(0x10);
+    const uint32_t soothed = x86::Cpu::lin(static_cast<uint16_t>(arg(0x0A)), static_cast<uint16_t>(arg(0x08)));
+    talk_.refuses = arg(0x12) != 0 && talk_.mood > 3 && static_cast<int16_t>(cpu.rw(soothed)) < 0x3E7;
+    talk_.pressure = static_cast<int16_t>(cpu.rw(host_.zone() - 0x166 + 0x88));
+}
+
+// Réplique en cours de diction : la logique attend sa fin dans 0x1773, appelé par l'écran d'interrogatoire ;
+// on remonte les cadres jusqu'à lui pour afficher la question sans attendre
+void Game::find_talk() {
+    auto& cpu = host_.cpu();
+    const uint16_t ss = cpu.s[x86::SS];
+    auto word = [&](int at) { return cpu.rw(x86::Cpu::lin(ss, static_cast<uint16_t>(at))); };
+    uint16_t bp = cpu.r[x86::BP];
+    for (int k = 0; k < 8; ++k) {
+        const uint16_t back = word(bp + 2), up = word(bp);     // appel proche
+        if (back > 0x8C02 && back <= 0x8C58) return read_talk(x86::Cpu::lin(ss, up));
+        if (up <= bp) return;
+        bp = up;
+    }
+}
+
+void Game::on_wait(uint16_t where, uint32_t frame) {
+    if (where == kWaitTalk) read_talk(frame);
+    // mode de test : interroger quelqu'un, comme un joueur qui clique sur son nom puis sur « Interroger »
+    if (interrogate >= 0 && where == kWaitMain && host_.idle()) {
+        const auto at = pack_.tables().person_click(interrogate);
+        host_.click(at[0], at[1]);
+    } else if (interrogate >= 0 && where == kWaitPerson) {
+        const auto at = pack_.tables().question_click();
+        host_.click(at[0], at[1]);
+        interrogate = -1;
+    }
+}
 
 const Game::Loaded* Game::loaded_at(uint32_t addr, uint32_t* base) const {
     auto it = loaded_.upper_bound(addr);
@@ -393,45 +469,6 @@ void Game::hour_sound(int h) {
         if (const int v = music_->lib(0xB92A + ctx); v > 0)
             music_->call(0x14C, 0, 0x17A, static_cast<unsigned>(v & 0xFF));
     }
-}
-
-Palette Game::time_palette(int ctx, int hours) {
-    // trois palettes : $D3C4 = C (palette de l'image), $D3E4 = A, $D404 = B (entrée 0 du lieu, $124B8)
-    const Palette& day = pal_set_[2];
-    const Palette& dusk = pal_set_[0];
-    const Palette& night = pal_set_[1];
-    const int tenth = host_.cpu().rw(host_.zone() + 4);
-    // heure du jour en pas de 5 minutes (0..287)
-    const int t = (((hours + 12) % 24 + 24) % 24) * 12 + std::clamp(tenth, 0, 5) * 2;
-    auto mix = [](const Palette& a, const Palette& b, int k) {    // $D34E : (a * (8 - k) + b * k) / 8 par composante
-        Palette out{};
-        for (int i = 0; i < 16; ++i) {
-            uint16_t v = 0;
-            for (int sh : {8, 4, 0}) {
-                const int ca = (a[i] >> sh) & 7, cb = (b[i] >> sh) & 7;
-                v |= static_cast<uint16_t>(((ca * (8 - k) + cb * k) >> 3) << sh);
-            }
-            out[i] = v;
-        }
-        return out;
-    };
-    // lieux « intérieurs » ($D210, indexé par le n° de lieu) : nuit tombée plus tard
-    static constexpr uint8_t kIndoor[34] = {1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                                            0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0};
-    const bool indoor = ctx >= 0 && ctx < 34 && kIndoor[ctx];
-    if (indoor && t >= 0x5B) {
-        if (t < 0xFC) return day;
-        if (t < 0x10C) return mix(day, dusk, (t - 0xFA) >> 1);
-        if (t < 0x113) return mix(dusk, night, t - 0x10B);
-        return night;
-    }
-    if (t < 0x3C) return night;
-    if (t < 0x4C) return mix(night, dusk, (t - 0x3A) >> 1);
-    if (t < 0x5B) return mix(dusk, day, (t - 0x4A) >> 1);
-    if (t < 0xE5) return day;
-    if (t < 0xED) return mix(day, dusk, t - 0xE4);
-    if (t < 0x10A) return mix(dusk, night, (t - 0xE9) >> 2);
-    return night;
 }
 
 std::vector<Image> Game::atari_entry(int arc, int entry) const {
@@ -904,7 +941,7 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
         if (music_) music_->stop();
         return 0;
     case 41: {                                      // changement d'heure : palette A, B ou C de l'écran (fondu)
-        if (pal_set_ok_) { pal_ = time_palette(current_room_res_, arg(2)); changed_ = true; }
+        if (pal_set_ok_) { pal_ = lit_palette(pal_set_, current_room_res_, {arg(2), arg(4)}); changed_ = true; }
         return 0;
     }
     case 18: {                                      // transition d'écran (mode w16) ; palette à w12:w13
@@ -930,14 +967,14 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
         return 0;
     }
     case 42: {                                      // palette selon l'heure (maup.exe 02DB:1A13)
-        // w4 = lieu + 1, w6 = heures depuis le 30.01 à 12 h ; palette choisie comme l'Atari (time_palette)
+        // w4 = lieu + 1, w6 = demi-heure, w8 = pas de 5 minutes ; palette choisie comme l'Atari (lighting.cpp)
         if (!pal_set_ok_ && current_room_ >= 0) {
             const Room& r = pack_.rooms()[current_room_];
             pal_set_ = {r.pal_a, r.pal_b, r.image.palette ? *r.image.palette : r.pal_a};
             pal_set_ok_ = true;
         }
         if (pal_set_ok_) {
-            pal_ = time_palette(arg(4) - 1, arg(6));
+            pal_ = lit_palette(pal_set_, arg(4) - 1, {arg(6), arg(8)});
             changed_ = true;
         }
         const uint32_t dst = ptr(w, 2);                 // copie dans la palette courante de la logique
@@ -954,7 +991,7 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
         return f ? 1 : 0;
     }
     case 11: {                                      // reprendre une partie sauvegardée (taille w0, adresse w2:w3)
-        if (!load_save || !std::filesystem::exists(save_file)) return 0;
+        if (from || !load_save || !std::filesystem::exists(save_file)) return 0;
         std::ifstream f(save_file, std::ios::binary);
         const std::vector<char> d((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         const uint32_t size = w.empty() ? 0 : w[0], dst = ptr(w, 2);
@@ -986,7 +1023,8 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
             const Room& r = pack_.rooms()[room];
             pal_set_ = {r.pal_a, r.pal_b, r.image.palette ? *r.image.palette : r.pal_a};
             pal_set_ok_ = true;
-            pal_ = time_palette(id, host_.cpu().rw(host_.zone() + 2));
+            pal_ = lit_palette(pal_set_, id, {host_.cpu().rw(host_.zone() + 2), host_.cpu().rw(host_.zone() + 4)});
+            talk_.active = false;
             for (auto& m : markers_) m.shown = false;
             draw_image(r.image, 0, 0);
             start_anims(r);                         // zones animées du décor Atari (vides dans l'image)
@@ -1038,6 +1076,7 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
     case 30:                                        // voix : réplique u (à partir de 1) du script phonétique
         if (!w.empty() && w[0] >= 1) {
             if (on_voice) on_voice(w[0] - 1, w);
+            find_talk();
             // la voix d'origine est bloquante : la logique attend la fin de la réplique (texte affiché)
             speaking_ = true;
             speak_start_ = clock_ms_;

@@ -54,17 +54,19 @@ void Screen::save_bmp(const std::filesystem::path& p) const {
     std::ofstream f(p, std::ios::binary);
     auto u32 = [&](uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
     auto u16 = [&](uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
-    const uint32_t row = kScreenW * 3, size = row * kScreenH;
+    const uint32_t row = (w_ * 3 + 3) / 4 * 4, size = row * h_;
     f.write("BM", 2);
     u32(54 + size); u32(0); u32(54);
-    u32(40); u32(kScreenW); u32(kScreenH); u16(1); u16(24); u32(0); u32(size); u32(2835); u32(2835); u32(0); u32(0);
-    for (int y = kScreenH - 1; y >= 0; --y)
-        for (int x = 0; x < kScreenW; ++x) {
-            const uint32_t c = pixels_[y * kScreenW + x];
+    u32(40); u32(w_); u32(h_); u16(1); u16(24); u32(0); u32(size); u32(2835); u32(2835); u32(0); u32(0);
+    for (int y = h_ - 1; y >= 0; --y) {
+        for (int x = 0; x < w_; ++x) {
+            const uint32_t c = pixels_[static_cast<size_t>(y) * w_ + x];
             const char bgr[3] = {static_cast<char>(c & 0xFF), static_cast<char>((c >> 8) & 0xFF),
                                  static_cast<char>((c >> 16) & 0xFF)};
             f.write(bgr, 3);
         }
+        for (uint32_t x = w_ * 3; x < row; ++x) f.put(0);
+    }
 }
 
 void Screen::line(int x0, int y0, int x1, int y1, uint32_t argb) {
@@ -110,7 +112,7 @@ int Screen::text_box(const Font& f, std::span<const uint8_t> glyphs, int x, int 
         while (!l.empty() && l.back() == kSpace) l.pop_back();
         int lw = 0;
         for (uint8_t g : l) lw += adv(g);
-        text(f, l, centered ? x + (w - lw) / 2 : x, ly, argb, kScreenW);
+        text(f, l, centered ? x + (w - lw) / 2 : x, ly, argb, w_);
         ly += f.height;
     }
     return static_cast<int>(lines.size());

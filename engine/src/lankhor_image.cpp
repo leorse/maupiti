@@ -69,6 +69,8 @@ public:
             // boîte englobante de tous les morceaux (les visages Atari ne forment pas une grille régulière)
             w_ = std::max(w_, xp_ + x_size_);
             h_ = std::max(h_, yp_ + y_size_);
+            // l'extraction essaie le décodeur sur des blocs qui ne sont pas des images : refuser ce qui déborde
+            if (kMargin + static_cast<size_t>(h_) * kWidth + w_ > out_.size()) throw std::runtime_error("image trop grande");
             ps_ += 6;
             pd_ = 0;
             lookup_index_ = 0;

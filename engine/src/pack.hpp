@@ -1,4 +1,4 @@
-// Lecture du paquet de données produit par tools/build_pack.py.
+// Lecture du dossier de données préparé par extract.cpp (ou tools/build_pack.py).
 #pragma once
 
 #include <array>
@@ -9,6 +9,8 @@
 #include <vector>
 
 #include "lankhor_image.hpp"
+#include "logic_tables.hpp"
+#include "state.hpp"
 
 namespace maupiti {
 
@@ -76,7 +78,8 @@ public:
     const Image& title() const { return title_; }
     // lieu du paquet pour un n° de ressource décor de la logique (lieu logique - 1), -1 si inconnu
     int room_for_resource(int res) const;
-    const std::vector<uint8_t>& start_state() const { return start_; }   // SAUP.MAU : nouvelle partie
+    const GameState& start_state() const { return start_; }              // nouvelle partie (archive Atari 23)
+    const LogicTables& tables() const { return tables_; }                // tables de la logique (archive Atari 9)
 
 private:
     std::vector<Room> rooms_;
@@ -85,7 +88,8 @@ private:
     std::vector<Image> frame_;
     Image menubar_, title_;
     std::vector<std::pair<int, int>> lieux_;   // (ressource, lieu du paquet)
-    std::vector<uint8_t> start_;
+    GameState start_;
+    LogicTables tables_;
 };
 
 std::vector<uint8_t> read_file(const std::filesystem::path& p);
