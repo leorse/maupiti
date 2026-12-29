@@ -35,11 +35,13 @@
 #include "atari_sound.hpp"
 #include "crash_log.hpp"
 #include "debug.hpp"
+#include "disk_screen.hpp"
 #include "extract.hpp"
 #include "audio.hpp"
 #include "jukebox.hpp"
 #include "media.hpp"
 #include "media_check.hpp"
+#include "mode_choice.hpp"
 #include "game.hpp"
 #include "intro.hpp"
 #include "pack.hpp"
@@ -204,6 +206,7 @@ int dump_texts(const Pack& pack, const fs::path& out) {
     return 0;
 }
 
+constexpr const char* kEditionFile = "sauvegardes/voix.txt";   // dernier choix de l'écran de lancement
 constexpr const char* kTestSave = "sauvegardes/essai.mau";   // mode de test : la vraie sauvegarde n'est pas touchée
 
 // Début de partie demandé en ligne de commande (--lieu, --heure, --interroger)
@@ -288,7 +291,7 @@ int main(int argc, char** argv) {
     int shot_room = -1;
     fs::path shot_file, dump_dir, texts_file;
     int say = -1, say_speaker = -1;
-    bool original_voices = false;
+    bool original_voices = false, voices_given = false;     // --voix : pas d'écran de choix
     bool viewer_only = false, test_mode = false;
     TestStart test_start;
     fs::path save_file;                                 // --partie : autre fichier de sauvegarde
@@ -307,6 +310,7 @@ int main(int argc, char** argv) {
             shot_room = what == "title" ? -2 : what == "start" ? -3 : what == "musiques" ? -4
                       : what == "bruitages" ? -5
                       : what.rfind("page", 0) == 0 ? -10 - std::stoi(what.substr(4))   // page4 ... page8
+                      : what == "choix" ? -19         // écran de choix des voix
                       : what == "partie" ? -6                                          // logique d'origine
                       : what == "intro" ? -7          // générique : une image par instant de MAUPITI_INTRO_MS (ms)
                       : std::stoi(what);
@@ -323,6 +327,7 @@ int main(int argc, char** argv) {
                 return 1;
             }
             original_voices = which == "originales";
+            voices_given = true;
         }
         else if (a == "--viewer") viewer_only = true;
         else if (a == "--test") test_mode = true;
@@ -349,9 +354,10 @@ int main(int argc, char** argv) {
         else if (a == "--variant" && i + 1 < argc) shot_variant = std::stoi(argv[++i]);
     }
     g_pack_dir = pack_dir;
+    GameWindow window;                                  // déjà ouverte si les disquettes manquaient
     if (extract_only || shot_room != -1 || !dump_dir.empty() || say >= 0 || !son_what.empty()) interactive = false;
     try {
-        std::vector<fs::path> sources{originals_dir};
+        std::vector<fs::path> sources{originals_dir, pack_dir};
         if (originals_dir.empty()) {
             sources = {pack_dir, "originals"};
             if (char* base = SDL_GetBasePath()) {
@@ -360,7 +366,28 @@ int main(int argc, char** argv) {
                 SDL_free(base);
             }
         }
-        const bool extracted = ensure_data(pack_dir, sources);
+        bool extracted = false;
+        try {
+            extracted = ensure_data(pack_dir, sources);
+        } catch (const maupiti::MissingDisks& ex) {
+            const fs::path place = pack_dir / "maupiti";
+            const auto name = place.generic_u8string();
+            const std::string ask = "Les disquettes Atari originales du jeu sont nécessaires.\nPlacez-les dans le répertoire \"" +
+                                    std::string(name.begin(), name.end()) + "\".";
+            auto message = [&](const maupiti::MissingDisks& missing) {
+                return missing.other_format ? ask + "\nSeules les images .STX sont acceptées, telles quelles ou dans un zip." : ask;
+            };
+            const std::string msg = message(ex);
+            std::fprintf(stderr, "%s\n\n%s\n", msg.c_str(), ex.what());
+            if (!interactive) return 1;
+            std::error_code ec;
+            fs::create_directories(place, ec);              // le répertoire annoncé existe, il n'y a plus qu'à le remplir
+            window = wait_for_disks(msg, [&](std::string& text) {
+                try { ensure_data(pack_dir, sources); return true; }
+                catch (const maupiti::MissingDisks& missing) { text = message(missing); return false; }
+            });
+            if (!window.win) return 0;                             // fenêtre fermée par le joueur
+        }
         if (extract_only) {
             std::printf("%s : %s\n", pack_dir.string().c_str(), extracted ? "données extraites" : "données déjà présentes");
             return 0;
@@ -538,6 +565,13 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
+        if (shot_room == -19) {
+            ModeChoice choice(pack, nullptr, ModeChoice::last(kEditionFile));
+            for (int k = 0; k < 40; ++k) choice.update(100);
+            choice.render(scr);
+            scr.save_bmp(shot_file);
+            return 0;
+        }
         if (shot_room == -2 || shot_room == -3) {
             if (shot_room == -2) v.title = true;
             else start_game(v, pack);
@@ -594,11 +628,8 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (SDL_Init(SDL_INIT_VIDEO) != 0) throw std::runtime_error(SDL_GetError());
-        SDL_Window* win = SDL_CreateWindow("Maupiti Island", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                                           kScreenW * 3, kScreenH * 3 * 6 / 5, SDL_WINDOW_RESIZABLE);
-        SDL_Renderer* ren = SDL_CreateRenderer(win, -1,
-                                               SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC | SDL_RENDERER_TARGETTEXTURE);
-        if (!win || !ren) throw std::runtime_error(SDL_GetError());
+        if (!window.win) window = open_game_window();
+        const auto [win, ren] = window;
         // Mise à l'échelle en deux temps : agrandissement entier sans lissage (pixels nets),
         // puis étirement 4:3 avec lissage léger (évite des lignes de hauteurs inégales).
         constexpr int kPre = 5;
@@ -726,7 +757,7 @@ int main(int argc, char** argv) {
 
         const int nrooms = static_cast<int>(pack.rooms().size());
         const int ntexts = static_cast<int>(pack.texts().size());
-        bool running = true, dirty = true, fullscreen = false;
+        bool running = true, dirty = true, fullscreen = SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN_DESKTOP;
 
         // Démarrage du jeu (comme l'original : maup.exe passe la main à la logique, qui lance une
         // nouvelle partie — service 40, état de départ (GameState) — dessine le lieu de départ et l'interface,
@@ -742,7 +773,7 @@ int main(int argc, char** argv) {
             intro = std::make_unique<Intro>(pack, pack_dir / "atari");
             if (!intro->ok()) {
                 intro.reset();
-                music.title();                     // musique du titre, comme l'intro Atari
+                if (voices_given || test_mode) music.title();       // musique du titre (sinon après l'écran de choix)
             } else {                               // le générique lance la musique après l'apparition de l'image
                 intro->start_music = [&music]() { music.title(); };
                 if (music.ok()) {
@@ -752,6 +783,10 @@ int main(int argc, char** argv) {
             }
             intro_clock = SDL_GetTicks();
         }
+        // écran de choix des voix, avant le générique
+        std::unique_ptr<ModeChoice> choice;
+        if (waiting_title && !voices_given && !test_mode)
+            choice = std::make_unique<ModeChoice>(pack, &music, ModeChoice::last(kEditionFile));
         // partie (src/game.cpp) ; à défaut, démarrage simplifié
         std::unique_ptr<Game> game;
         Uint32 game_clock = 0;
@@ -868,6 +903,14 @@ int main(int argc, char** argv) {
         if (const char* e = std::getenv("MAUPITI_PANEL"))
             for (int x, y, n; std::sscanf(e, "%d,%d%n", &x, &y, &n) == 2; e += n + (e[n] == ';')) auto_clicks.push_back({x, y});
         size_t next_click = 0;
+        auto logical = [&](int x, int y) {                  // fenêtre -> pixels du rendu -> écran logique 320x200
+            int winw = 1, winh = 1, outw = 1, outh = 1;
+            SDL_GetWindowSize(win, &winw, &winh);
+            SDL_GetRendererOutputSize(ren, &outw, &outh);
+            return std::array<int, 2>{static_cast<int>(std::floor((x * static_cast<double>(outw) / winw - dst.x) * kScreenW / dst.w)),
+                                      static_cast<int>(std::floor((y * static_cast<double>(outh) / winh - dst.y) * kScreenH / dst.h))};
+        };
+        Uint32 choice_clock = SDL_GetTicks();
         while (running) {
             if (panel_open && next_click < auto_clicks.size() && SDL_GetTicks() > 1500 + 300 * next_click) {
                 int w = 0, h = 0;
@@ -903,6 +946,23 @@ int main(int argc, char** argv) {
                     }
                     continue;
                 }
+                if (choice && (e.type == SDL_KEYDOWN || e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN)) {
+                    const SDL_Keycode key = e.type == SDL_KEYDOWN ? e.key.keysym.sym : SDLK_UNKNOWN;
+                    const bool window_key = key == SDLK_ESCAPE || key == SDLK_F11 || (key == SDLK_RETURN && (e.key.keysym.mod & KMOD_ALT));
+                    if (!window_key) {
+                        if (e.type == SDL_MOUSEMOTION) {
+                            const auto at = logical(e.motion.x, e.motion.y);
+                            choice->hover(at[0], at[1]);
+                        } else if (e.type == SDL_MOUSEBUTTONDOWN) {
+                            const auto at = logical(e.button.x, e.button.y);
+                            if (e.button.button == SDL_BUTTON_LEFT) choice->click(at[0], at[1]);
+                        } else if (!e.key.repeat) {
+                            if (key == SDLK_UP || key == SDLK_DOWN) choice->other();
+                            if (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) choice->accept();
+                        }
+                        continue;
+                    }
+                }
                 if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_F9) { show_panel(!panel_open); continue; }
                 if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_F10) {
                     panel.show_zones = !panel.show_zones;
@@ -924,7 +984,7 @@ int main(int argc, char** argv) {
                 }
                 if (waiting_title && page == 0 && e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_n) fresh_game = true;
                 if (waiting_title && page == 0 &&
-                    ((e.type == SDL_KEYDOWN && e.key.keysym.sym != SDLK_ESCAPE &&
+                    ((e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.sym != SDLK_ESCAPE &&
                       e.key.keysym.sym != SDLK_F11 && !(e.key.keysym.mod & KMOD_ALT)) ||
                      e.type == SDL_MOUSEBUTTONDOWN)) {
                     new_game();
@@ -1051,7 +1111,25 @@ int main(int argc, char** argv) {
                     dirty = false;
                 }
             }
-            if (intro && waiting_title && page == 0) {        // générique : une touche ou un clic l'interrompt
+            if (choice) {
+                const Uint32 now = SDL_GetTicks();
+                choice->update(now - choice_clock);
+                choice_clock = now;
+                if (choice->changed() || dirty) {
+                    choice->render(scr);
+                    SDL_UpdateTexture(tex, nullptr, scr.pixels().data(), kScreenW * 4);
+                    dirty = false;
+                }
+                if (choice->done()) {                       // écran noir : le générique commence
+                    original_voices = choice->selected() == Edition::Original;
+                    ModeChoice::remember(kEditionFile, choice->selected());
+                    choice.reset();
+                    if (!intro) music.title();
+                    intro_clock = SDL_GetTicks();
+                    dirty = true;
+                }
+            }
+            if (!choice && intro && waiting_title && page == 0) {        // générique : une touche ou un clic l'interrompt
                 const Uint32 now = SDL_GetTicks();
                 intro->update(now - intro_clock);
                 intro_clock = now;

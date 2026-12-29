@@ -21,8 +21,8 @@ Chaque étape produit un résultat vérifiable avant de passer à la suivante.
    tel quel (textes, titre, logo, dissolutions, attentes calées sur la partition) ; docs/architecture.md §16.
    Début vérifié sur Steem (8, 14, 21, 27 s) ; reste la suite des crédits (attentes en boucles de calcul,
    estimées à 18 cycles par tour).
-2. **Deux éditions**, à choisir au lancement sur un **écran de choix du mode** (demandé le 29 décembre 2026, à faire plus tard).
-   Déjà possible : changer de voix dans la fenêtre de test (F9) ou par `--voix originales|ameliorees`.
+2. **Deux éditions**, à choisir au lancement sur un **écran de choix** : **fait (29 décembre 2026)**, `engine/src/mode_choice.cpp`.
+   Aussi possible : changer de voix dans la fenêtre de test (F9) ou par `--voix originales|ameliorees`.
    * **Originale** : identique à la version Atari, y compris les **voix d'origine** (synthèse par phonèmes,
      script phonétique et échantillons rejoués comme l'Atari) : voix **faites** (`face.cpp`).
    * **Refonte** : nouvelles voix (OGG), gameplay simplifié (actions proches fusionnées : sentir/sonder,
@@ -169,4 +169,4 @@ But : les seules disquettes Atari, sans fichier PC ni émulation (logique 8086, 
   animations des décors, à l'heure et sur action du joueur, comparées au programme 68000 trame par trame, sans différence.
   retrait des émulateurs (8086, Musashi, unicorn), de la lecture de la version PC et de ses outils ; les contrôles
   comparent désormais le jeu à des empreintes relevées juste avant (`engine/controles/`, docs/architecture.md § 18).
-* **Plus tard** : écran de choix du mode au lancement (voix d'origine ou améliorées…).
+* **Fait** : écran de choix des voix au lancement, message si les disquettes manquent (`data/maupiti`), disquettes `.STX` lues aussi dans un `.zip`.

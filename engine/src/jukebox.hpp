@@ -4,6 +4,7 @@
 
 #include <SDL.h>
 
+#include <atomic>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -45,6 +46,7 @@ public:
     const std::vector<std::pair<int, int>>& ambiences() const { return ambiences_; }
     bool sample_playing() const;
     void stop();
+    void volume(double v) { volume_ = static_cast<float>(v); }     // de 0 à 1 : fondus de l'écran de choix
     void freeze(bool on);                        // arrêt sur place, le temps d'une réplique d'origine
     bool busy(int channel) const;
     uint32_t score_position() const;             // avancée de la partition (générique)
@@ -60,6 +62,8 @@ public:
 private:
     static void callback(void* self, Uint8* stream, int len);
     std::unique_ptr<AtariSound> snd_;
+    std::atomic<float> volume_{1.0f};
+    float heard_ = 1.0f;                // volume à la fin du dernier tampon rendu (fil audio)
     SDL_AudioDeviceID dev_ = 0;
     std::string error_;
     std::vector<int> room_bank_;        // index du paquet -> banque

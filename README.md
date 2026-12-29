@@ -21,8 +21,8 @@ format `.STX`).
 
 ## Extraire les données
 
-Placer les deux disquettes `.STX` dans `originals/`, sous-dossiers et noms de
-fichiers libres, puis lancer le jeu : il remplit `data/` et n'y touche
+Placer les deux disquettes `.STX`, telles quelles ou dans un `.zip`, dans `data/maupiti/` (ou `originals/`),
+sous-dossiers et noms de fichiers libres, puis lancer le jeu : il remplit `data/` et n'y touche
 plus tant qu'elle est complète. Options : voir `engine/README.md`.
 
 Les outils Python ne servent pas au jeu. Pour examiner les disquettes (blocs, images PNG, sons WAV) :

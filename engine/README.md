@@ -23,7 +23,7 @@ listés dans `data/fichiers.txt` sont là, à la bonne taille, il démarre ; sin
 d'une seconde) des fichiers d'origine. Ceux-ci sont cherchés, sous-dossiers compris, dans le dossier
 de données, dans `originals/`, puis dans `originals/` à côté de l'exe ; `--originals` remplace cette liste.
 Il faut les deux disquettes Atari `.STX` (reconnues à leur contenu ; s'il y en a plusieurs jeux, le moins abîmé
-est pris), et rien d'autre. Python n'est pas nécessaire. `--pack` reste accepté pour `--data`.
+est pris), telles quelles ou dans un `.zip`, et rien d'autre. Python n'est pas nécessaire. `--pack` reste accepté pour `--data`.
 
 Touches : ←/→ lieu, 1/2/3 palette A/B/C (A par défaut : vérifiée sur une capture Atari), ↑/↓ texte, S sprites
 (premier état / dernier état / tous / aucun), A proportions 4:3 ou pixels carrés,
@@ -78,6 +78,7 @@ python tools/tests/test_engine_decoder.py data out/test_idx
 |---|---|
 | `src/lankhor_image.*` | décodeur d'images Lankhor (dérivé de ScummVM, GPL v3+) |
 | `src/originals.*` | lecture des disquettes STX et de leurs archives (et de LZEXE, pour les contrôles) |
+| `src/zip.*` | lecture des `.zip` où le joueur a laissé ses disquettes |
 | `src/extract.*` | extraction au lancement : originaux -> dossier de données |
 | `src/pack.*` | lecture du dossier de données |
 | `src/screen.*` | écran logique 320×200, palettes ST, texte, capture BMP |
@@ -104,7 +105,15 @@ réplique suivante, et pour l'onglet RÉPLIQUES.
 
 ## Démarrage
 
-Sans option, le moteur s'ouvre sur l'écran titre Atari ; un clic ou une touche lance une **nouvelle
+Sans option, le moteur s'ouvre sur l'écran de choix (`src/mode_choice.cpp`) : le trois-mâts sort du noir, avec les sons de
+l'embarcadère, et l'on choisit « voix d'origine » ou « voix améliorées » (souris, ou flèches et Entrée). Le choix est gardé dans
+`sauvegardes/voix.txt` et proposé d'abord la fois suivante. `--voix`, `--test`, `--lieu`, `--heure`, `--interroger` et `--viewer`
+sautent cet écran ; capture : `--screenshot choix f.bmp`. Si `data/` n'est pas extraite et qu'une disquette manque, un écran du
+jeu (`src/disk_screen.cpp`) demande de placer les disquettes Atari dans `data/maupiti`, qu'il crée, et le jeu continue seul dès
+qu'elles y sont : images `.STX`, noms libres (le contenu dit laquelle est la 1 et la 2), telles quelles ou dans un `.zip`, même
+mêlées à d'autres fichiers. S'il n'y a que d'autres formats (`.ST`, `.MSA`, `.IPF`...), l'écran précise que seules les `.STX` sont lues.
+
+Vient ensuite l'écran titre Atari ; un clic ou une touche lance une **nouvelle
 partie** comme l'original : état de départ de l'archive Atari 23, cabine du Brisban, panneau (lampe
 « Vous êtes SEUL », forme, horloge à 10 h, AM 31.01), texte « Ça sent le roussi... », ouverture de l'écran comme sur Atari.
 `--viewer` garde la visionneuse seule ; `--screenshot title|start F.bmp` capture ces écrans.

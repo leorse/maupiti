@@ -109,7 +109,14 @@ AtariMusic::~AtariMusic() {
 
 void AtariMusic::callback(void* self, Uint8* stream, int len) {
     auto* m = static_cast<AtariMusic*>(self);
-    m->snd_->render(reinterpret_cast<int16_t*>(stream), len / 2, 44100);
+    auto* out = reinterpret_cast<int16_t*>(stream);
+    const int n = len / 2;
+    m->snd_->render(out, n, 44100);
+    const float from = m->heard_, to = m->volume_;
+    m->heard_ = to;
+    if (from == 1.0f && to == 1.0f) return;
+    for (int k = 0; k < n; ++k)                      // passage progressif d'un volume à l'autre
+        out[k] = static_cast<int16_t>(static_cast<float>(out[k]) * (from + (to - from) * static_cast<float>(k + 1) / static_cast<float>(n)));
 }
 
 void AtariMusic::freeze(bool on) { if (dev_) SDL_PauseAudioDevice(dev_, on); }
