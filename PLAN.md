@@ -13,7 +13,7 @@ Chaque étape produit un résultat vérifiable avant de passer à la suivante.
 | 6 | Reprogrammation du jeu, morceau par morceau | **en cours, jouable** : logique entièrement en C++, données des seules disquettes Atari (étape 8) ; reste à faire : voir « État de l'adaptation » |
 | 7 | Son : **musique et bruitages Atari** (demande explicite), nouvelles voix | **en cours** : pilote son Atari réécrit en C++ ; ambiances des lieux, séquences horaires, jingles, bruitage de fouille déclenchés comme le moteur Atari ; voix des personnages (OGG) ; bruitages d'ambiance relancés par les animations ; reste quelques services son |
 | 8 | Finitions (options, sous-titres, filtres) | à faire |
-| 9 | Distribution (exe + assistant d'extraction) | **en cours** : extraction par le moteur au premier lancement ; reste l'exécutable distribuable |
+| 9 | Distribution (exe + assistant d'extraction) | **fait** : extraction par le moteur au premier lancement ; paquet sans données du jeu (`make dist-zip`, engine/README.md) |
 
 ## Feuille de route (décidée le 25 décembre 2026)
 
@@ -85,7 +85,7 @@ les graphismes et les sons de la version Atari ST. Détail des services : `docs/
   * 5 répliques sans personnage.
   * Une partie complète, jusqu'aux fins.
 * **Étape 8** : options, sous-titres, filtres d'affichage.
-* **Étape 9** : exécutable distribuable (extraction des données au premier lancement : faite, `engine/src/extract.cpp`).
+* **Étape 9** (faite) : distribuable sans données (`make dist-zip`), extraction au premier lancement (`engine/src/extract.cpp`).
 
 ## Étape 1 — résultat
 * `tools/extract_atari.py` : 603 entrées extraites (set1), 317/317 pistes saines.
