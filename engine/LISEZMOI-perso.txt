@@ -1,0 +1,10 @@
+Maupiti Island - portage Windows, version @VERSION@
+
+Lancement : double-clic sur maupiti.exe, dans ce dossier (le jeu cherche data\ et voix\ à côté).
+Windows SmartScreen peut bloquer l'exe (non signé) : « Informations complémentaires », puis
+« Exécuter quand même ».
+
+Sauvegardes : dossier sauvegardes\ (créé à côté de l'exe).
+En cas de plantage : envoyer le fichier maupiti_crash.log (à côté de l'exe).
+
+Ce dossier contient les données du jeu original : usage personnel uniquement, ne pas diffuser.

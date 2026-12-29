@@ -4,7 +4,7 @@
 #   make run        -> lance le jeu (données dans ../data, extraites de ../originals au besoin)
 #   make controles  -> rejoue les contrôles et compare le jeu à ses empreintes (controles/lancer.sh)
 #   make dist       -> ../dist/Maupiti : dossier à diffuser, sans les données du jeu (exe, DLL, voix .ogg)
-#   make dist-zip   -> ../dist/Maupiti.zip : le même, compressé
+#   make dist-zip   -> ../dist/Maupiti-<version>.zip : le même, compressé (version : src/version.hpp)
 #   make dist-perso -> ../dist/Maupiti-perso et son .zip : avec les données du jeu, à garder pour soi
 
 # Lancé depuis PowerShell ou cmd : les outils Unix de MSYS2 (sh, rm, cp, cygpath...) sont ajoutés ici au PATH,
@@ -69,13 +69,15 @@ DIST       ?= ../dist/Maupiti
 DIST_PERSO ?= $(DIST)-perso
 VOIX       ?= ../voix
 PAQUET     := build/paquet/Maupiti
+VERSION    := $(shell $(SHELL) -c "sed -n 's/^.define MAUPITI_VERSION .\([0-9.]*\).*/\1/p' src/version.hpp")
 
 # $(call paquet,dossier,lisezmoi)
 define paquet
 	mkdir -p "$(1)/data/maupiti" "$(1)/voix"
 	cp $(BIN) build/SDL2.dll build/libwinpthread-1.dll "$(1)/"
 	cp -r "$(VOIX)/personnages" "$(VOIX)/speakers.txt" "$(VOIX)/voix manquante.ogg" "$(1)/voix/"
-	cp $(2) "$(1)/LISEZMOI.txt"
+	sed "s/@VERSION@/$(VERSION)/g" $(2) > "$(1)/LISEZMOI.txt"
+	cp ../LICENSE "$(1)/LICENCE.txt"
 endef
 # $(call zip,dossier,fichier.zip)
 define zip
@@ -94,13 +96,13 @@ dist: $(BIN)
 dist-zip: $(BIN)
 	rm -rf build/paquet
 	$(call paquet,$(PAQUET),LISEZMOI-dist.txt)
-	$(call zip,$(PAQUET),$(DIST).zip)
+	$(call zip,$(PAQUET),$(DIST)-$(VERSION).zip)
 
 # Pour soi : prêt à jouer, avec les données extraites des disquettes Atari.
 dist-perso: $(BIN)
 	$(call paquet,$(DIST_PERSO),LISEZMOI-perso.txt)
 	$(BIN) --extract --data "$(DIST_PERSO)/data" --originals ../originals
-	$(call zip,$(DIST_PERSO),$(DIST_PERSO).zip)
+	$(call zip,$(DIST_PERSO),$(DIST_PERSO)-$(VERSION).zip)
 
 clean:
 	rm -rf build
