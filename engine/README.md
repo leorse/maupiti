@@ -72,6 +72,16 @@ engine/build/maupiti.exe --dump-indices out/test_idx
 python tools/tests/test_engine_decoder.py data out/test_idx
 ```
 
+## Distribuable
+
+Depuis `engine/`, avec `C:\msys64\mingw64\bin` dans le PATH (le `Makefile` trouve seul les autres outils de MSYS2) :
+
+| Commande | Résultat |
+|---|---|
+| `mingw32-make dist-zip` | `dist/Maupiti.zip`, à diffuser : exe, DLL, voix améliorées, LISEZMOI et `data/maupiti` vide, sans aucune donnée du jeu original |
+| `mingw32-make dist` | le même contenu en dossier, `dist/Maupiti` ; y jouer y extrait les données : diffuser alors le zip, préparé à part |
+| `mingw32-make dist-perso` | `dist/Maupiti-perso` et son zip, prêts à jouer : données extraites comprises, à garder pour soi |
+
 ## Organisation
 
 | Fichier | Rôle |
