@@ -355,12 +355,20 @@ l'interruption timer B, 50 Hz) :
   depuis le début des entrées copiées. Les 3 mots : délai entre deux images, pause après la table, répétitions.
 * Étape : délai - 1 ; à 0, affiche l'image de la valeur courante, passe à la suivante et recharge le délai (sauf
   en fin de table). Sous 0 : pause - 1 ; à 0, répétitions - 1 ; si ≥ 0, la table recommence ; sinon entrée
-  suivante. Un marqueur FFFE (fin de segment) ou FFFF renvoie à l'entrée 1.
+  suivante. Un marqueur FFFE (fin de segment) ou FFFF renvoie à l'entrée de reprise (la 1 au départ). Répétitions : mot signé.
 * Valeur de table : (v & 0xFFF0) / 2 = décalage en octets dans l'espace de travail ; **v & 15 = piste
   d'ambiance + 1** à déclencher (`$BC8A` → `$138`). Cabine : [0001 0020 0040 0060], délai 1 : cycle de 5 trames,
   piste 0 relancée toutes les 100 ms.
-* Segments : `$10F56` (animation d0, segment d1) saute d1 marqueurs FFFE ; appelé par le programme sur événement.
-* Affichage initial (`$12816`) : première valeur de la table de l'entrée 0.
+* Segments : `$10F56` (animation d0, segment d1, enchaînement d2) saute d1 marqueurs FFFE. d2 non nul : l'image en cours finit
+  sa table, puis le segment commence à son entrée 1 et se répète depuis la 2 ; d2 nul : il commence aussitôt, à son entrée 0.
+  Le segment 0 part toujours de son entrée 0. Le joueur (`$10EF0`) et l'entrée dans un lieu (`$10DB8`) enchaînent. L'heure
+  (`$10E30`) n'écrit pas d2 : il vaut ce que l'appelant y a laissé, non nul quand les couleurs sont un mélange (`$D3AA`) ou
+  quand l'horloge marque de 35 à 55 minutes (`$1A610`, lu dans le code, pas exécuté).
+* Affichage initial (`$12816`) : première valeur de la table de l'état obtenu pour l'heure.
+* Un sprite qui disparaît (`$12E4E`) arrête la trame : les éléments suivants de l'entrée 3 n'avancent qu'à la suivante.
+* **Contrôle** : `--controle-decors P/N` exécute `$12614`, `$12C98`, `$D19C` et `$10EF0` (Musashi) : 32 lieux ouverts à 12 heures au
+  hasard, 1500 trames chacun, l'heure qui passe et les éléments actionnés ; place dans le programme, images et premier plan,
+  aucun écart. Non reproduit : l'original peut reprendre, pour l'élément 1 du lieu 2, un état laissé en mémoire par le lieu d'avant.
 
 Moteur : `Pack` garde programmes, tables et espace de travail (`Anim`, pack.hpp) ; `Game::anim_step` reproduit
 l'étape. L'écran de travail garde l'image de départ ; l'image courante est superposée au rendu par bloc de 16
@@ -643,7 +651,7 @@ musique en cours) restent à vérifier.
 * **Éléments animés** (service 50) : entrée 3 de l'archive du lieu, enregistrement de type `0x0E` : un masque de programmes
   par élément, puis des mouvements à heure fixe [heure, (élément, état)*]. Un programme a quatre parties séparées par
   `FFFE` : fermé, ouvert, fermeture, ouverture. L'état n'est gardé d'une visite à l'autre que pour les ressources 0, 1, 5,
-  11, 15, 19, 25, 27 et 29 (table Atari `$10E54`), dont l'archive est celle de `rooms.txt` (15 : lieu 16, archive 39).
+  11, 15, 19, 25, 27 et 29 (table Atari `$10E54` ; 0 et 1 partagent le leur), dont l'archive est celle de `rooms.txt` (15 : lieu 16, archive 39).
   Les masques comptent aussi les sprites mobiles (§ 13), dont l'élément 0 du jardin (robinet, lieu 12).
 * **Contrôle des actions** : `--controle-actions P/N` joue des suites au hasard, `--controle-actions-ciblees P/N` chaque
   réponse particulière de chaque lieu, les bénitiers et les objets à secret, dans les deux logiques, et compare variables

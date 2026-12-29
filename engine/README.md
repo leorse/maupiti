@@ -115,7 +115,7 @@ La musique (Atari) viendra avec l'étape 7.
 
 Le moteur joue la musique et les bruitages de la version Atari ST avec le pilote son du jeu **réécrit en C++**
 (`src/sound_driver.cpp` : partition, instruments, voix ; `src/atari_sound.cpp` : demandes du jeu et rendu ;
-docs/architecture.md §12). Le programme d'origine n'est plus exécuté, sauf par les contrôles `--controle-sons P/N`, `--controle-visages P/N`, `--controle-voix P/N` et `--controle-transitions P/N`, où il
+docs/architecture.md §12). Le programme d'origine n'est plus exécuté, sauf par les contrôles `--controle-sons P/N`, `--controle-visages P/N`, `--controle-voix P/N`, `--controle-decors P/N` et `--controle-transitions P/N`, où il
 sert de référence (`src/atari_reference.cpp`, émulateur Musashi dans `third_party/musashi`, licence MIT).
 Aucune conversion préalable : les archives Atari utiles (`data/atari/arcNN/`, `data/atari/map.bin`, extraites
 au premier lancement) suffisent ; le rendu coûte moins de 1/1000 du temps réel.
@@ -144,7 +144,7 @@ Invent, Action, Self, Fic). F2-F8 restent disponibles (juke-box et médias).
 Contrôles : `--screenshot partie f.bmp` (avec `MAUPITI_CLICKS="x,y;…"`, x négatif pour attendre, et `MAUPITI_ZONES="n;…"`
 pour des changements de décor déjà faits), `--logique N trace.txt`, `--controle-trajets P/N`, `--controle-actions P/N` et
 `--controle-actions-ciblees P/N`, `--controle-temps P/N`, `--controle-filatures P/N`,
-`--controle-interrogatoires P/N`, `--controle-fins P/N`, `--controle-menus P/N`, `--controle-lieux P/N`, `--controle-sons P/N`, `--controle-visages P/N`, `--controle-transitions P/N`, `--controle-voix P/N` (partie P sur N : réécriture et logique d'origine jouées côte à côte, docs/architecture.md § 17 ; pour le développement : il faut
+`--controle-interrogatoires P/N`, `--controle-fins P/N`, `--controle-menus P/N`, `--controle-lieux P/N`, `--controle-sons P/N`, `--controle-visages P/N`, `--controle-transitions P/N`, `--controle-voix P/N`, `--controle-decors P/N` (partie P sur N : réécriture et logique d'origine jouées côte à côte, docs/architecture.md § 17 ; pour le développement : il faut
 `MAUPITI1.EXE` de la version PC dans `originals/`, exécuté par le 8086 de `src/logic`),
 `MAUPITI_HASARD=n` (tirages au sort d'une capture : change par exemple les transitions choisies),
 `MAUPITI_DEBUG=1` (services non écrits et leurs paramètres).

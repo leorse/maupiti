@@ -12,4 +12,7 @@ namespace maupiti {
 // resource : n° de ressource du lieu (lieu - 1). Les intérieurs s'assombrissent plus tard que l'extérieur.
 Palette lit_palette(const std::array<Palette, 3>& set, int resource, GameTime time);
 
+// Vrai quand la palette est un mélange de deux : aube, crépuscule, tombée de la nuit.
+bool light_changing(int resource, GameTime time);
+
 }  // namespace maupiti

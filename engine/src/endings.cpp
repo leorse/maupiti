@@ -220,6 +220,7 @@ void Game::enter_game(Reveal reveal, bool dial_shown) {
 logic::Task<> Game::play_game() {
     set_ds8(kWon, 0);
     set_ds8(kGameOver, 0);
+    movers_ = {};                                   // $10D62 : portes, trappes et herses comme au départ
     const auto fresh = host_.new_game();
     std::copy(fresh.begin(), fresh.end(), host_.cpu().mem.begin() + host_.zone());
     begin_session();

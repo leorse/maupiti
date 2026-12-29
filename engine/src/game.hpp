@@ -469,6 +469,8 @@ private:
     bool walker_step(Walker& k);
     bool scene_shown() const;                       // le décor est à l'écran (ni carte, ni document, ni interrogatoire)
     double anim_acc_ = 0;
+    friend struct DecorCheck;                       // decor_check.cpp
+    void start_decor(int room, int resource);
     void start_anims(const Room& r);
     void anim_load(AnimRun& run, size_t entry);
     // éléments mobiles du décor (Atari $10DB8, $10E30, $10EF0) : état et heure du dernier changement par le joueur,
@@ -476,11 +478,12 @@ private:
     struct Mover { int state = 0, half_hour = 0; };
     std::array<std::array<Mover, 10>, 32> movers_{};
     int movers_hour_ = 0;
-    static bool keeps_movers(int resource);
+    static int kept_movers(int resource);           // rang dans movers_, -1 : rien n'est gardé
     void place_movers();                            // à l'entrée dans le lieu
-    void move_with_time(int half_hour);
+    void move_with_time(int half_hour, int step);
     void toggle_mover(int mover);                   // service 50
-    void run_segment(int mover, int segment);
+    void run_segment(int mover, int segment, bool chained = true);
+    int decor_step();                               // une trame ($12C98) ; nombre d'images qui changent
     bool anim_step(AnimRun& run);                   // vrai si l'image affichée change
     bool anim_block_shown(const AnimRun& run, int y, int bx) const;   // bloc de 16 pixels où superposer l'image
     std::map<uint32_t, Loaded> loaded_;

@@ -35,6 +35,7 @@
 #include "atari_sound.hpp"
 #include "crash_log.hpp"
 #include "debug.hpp"
+#include "decor_check.hpp"
 #include "effect_check.hpp"
 #include "extract.hpp"
 #include "face_check.hpp"
@@ -409,6 +410,7 @@ int main(int argc, char** argv) {
                 if (what == "--controle-transitions") return check_effects(pack_dir / "atari", part, parts) ? 1 : 0;
                 if (what == "--controle-voix") return check_voices(pack_dir / "atari", part, parts) ? 1 : 0;
                 if (what == "--controle-visages") return check_faces(pack_dir / "atari", part, parts) ? 1 : 0;
+                if (what == "--controle-decors") return check_decors(pack, pack_dir, part, parts) ? 1 : 0;
                 Game::reference = reference();
                 return (what == "--controle-trajets" ? check_travel(pack, pack_dir, part, parts)
                         : what == "--controle-temps" ? check_clock(pack, pack_dir, part, parts)

@@ -68,9 +68,7 @@ les graphismes et les sons de la version Atari ST. Détail des services : `docs/
 * **Sauvegarde et reprise** d'une partie.
 
 ### À faire
-* **Animations des décors** : seul le premier segment du programme est joué. Le programme Atari en passe d'autres
-  sur événement (`$10F56`, par exemple un ventilateur arrêté) ; la logique PC n'a pas d'équivalent, il faudra
-  trouver ces appels dans le programme Atari (archive 6). Pas de masque devant les personnages.
+* **Animations des décors** sur événement (portes, lampes, herses) et premier plan : fait (étape 8).
 * **Animation des personnages** en interrogatoire (bouche, yeux), synchronisée avec les voix : fait (étape 8).
 * **Transitions** d'écran (fondus, cadres, trames) et évanouissement : fait (étape 8).
 * **Pauses de la logique** (services 49 et 51) : fait (étape 8).
@@ -170,5 +168,6 @@ But : les seules disquettes Atari, sans fichier PC ni émulation (logique 8086, 
   visage des personnages qui parlent (`face.cpp`), comparé au programme 68000, sans différence, et calé sur les voix ;
   transitions d'écran (`screen_effect.cpp`), comparées au programme 68000 étape par étape, sans différence ;
   pauses du jeu et cadence de l'horloge relevées dans le programme Atari ;
-  voix d'origine (synthèse par phonèmes), comparées échantillon par échantillon, sans différence.
+  voix d'origine (synthèse par phonèmes), comparées échantillon par échantillon, sans différence ;
+  animations des décors, à l'heure et sur action du joueur, comparées au programme 68000 trame par trame, sans différence.
 * **Reste** : retrait des émulateurs et des fichiers PC (contrôles compris).

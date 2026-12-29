@@ -92,10 +92,7 @@ void Game::update(uint32_t elapsed_ms) {
     if (anim_acc_ > 500) anim_acc_ = 500;
     for (; anim_acc_ >= 20; anim_acc_ -= 20)
     {
-        for (auto& run : anims_)
-            if (anim_step(run)) changed_ = true;
-        for (auto& k : walkers_)
-            if (walker_step(k)) changed_ = true;
+        if (decor_step()) changed_ = true;
         if (cursor_tick() && mouse_x_ >= 0 && cursor_drawn()) changed_ = true;
     }
     // la logique voit la souris bouger (menus qui s'ouvrent au survol), sauf si un clic attend d'être lu : il garde sa place
@@ -348,6 +345,28 @@ void Game::context_music() {
     }
 }
 
+// Zones animées et sprites d'un lieu, dans l'état de l'heure qu'il est ($12614)
+void Game::start_decor(int room, int resource) {
+    const Room& r = pack_.rooms()[static_cast<size_t>(room)];
+    anims_.clear();
+    walkers_.clear();
+    start_anims(r);
+    current_room_ = room;
+    current_room_res_ = resource;
+    scene_.assign(work_.begin(), work_.end());
+    for (const RoomSprite& s : r.walkers) {
+        if (!moving_sprites) break;
+        Walker k;
+        k.s = &s;
+        k.path = s.path;
+        k.x = s.x;
+        k.y = s.y;
+        walker_load(k, 0);
+        walkers_.push_back(std::move(k));
+    }
+    place_movers();
+}
+
 void Game::start_anims(const Room& r) {
     // $128C8 puis $12816 : chaque animation commence sur la première image de la table de sa première entrée
     for (const Anim& a : r.programs) {
@@ -405,14 +424,33 @@ void Game::anim_load(AnimRun& run, size_t entry) {
     run.c3 = run.r3 = e.repeat;
 }
 
-bool Game::keeps_movers(int resource) {
+int Game::kept_movers(int resource) {
     static constexpr int kKept[] = {0, 1, 5, 11, 15, 19, 25, 27, 29};       // table $10E54
-    return std::find(std::begin(kKept), std::end(kKept), resource) != std::end(kKept);
+    if (std::find(std::begin(kKept), std::end(kKept), resource) == std::end(kKept)) return -1;
+    return resource == 1 ? 0 : resource;            // les lieux 1 et 2 partagent les leurs : le même ventilateur, vu des deux pièces
 }
 
-void Game::run_segment(int mover, int segment) {
-    // $10F2A, $10F56 : segments 0 fermé, 1 ouvert, 2 se ferme, 3 s'ouvre ; le premier programme de chacun n'est que
-    // sa position de départ. L'image en cours finit sa table avant de passer au segment.
+int Game::decor_step() {
+    // dans l'ordre de l'entrée 3 ; un sprite qui disparaît arrête la trame ($12E4E) : les suivants attendent la prochaine
+    int changed = 0;
+    size_t a = 0, w = 0;
+    while (a < anims_.size() || w < walkers_.size()) {
+        if (w == walkers_.size() || (a < anims_.size() && anims_[a].a->slot < walkers_[w].s->slot)) {
+            changed += anim_step(anims_[a++]);
+            continue;
+        }
+        Walker& k = walkers_[w++];
+        const bool before = k.alive;
+        changed += walker_step(k);
+        if (before && !k.alive) break;
+    }
+    return changed;
+}
+
+void Game::run_segment(int mover, int segment, bool chained) {
+    // $10F2A, $10F56 : segments 0 fermé, 1 ouvert, 2 se ferme, 3 s'ouvre. Le premier commence à son entrée 0 et se répète
+    // depuis la 1. chained (d2 non nul) : les autres commencent à leur entrée 1 et se répètent depuis la 2, et l'image en
+    // cours finit sa table avant ; sinon ils commencent tout de suite, à leur entrée 0 (la position de départ).
     const Room& r = pack_.rooms()[current_room_];
     if (mover < 0 || mover >= static_cast<int>(r.movers.size())) return;
     for (auto& run : anims_) {
@@ -421,12 +459,14 @@ void Game::run_segment(int mover, int segment) {
         const auto& program = run.a->program;
         size_t at = 0;
         for (int k = 0; k < segment && at < program.size(); ++at) k += program[at].table < 0;
-        if (at + 1 >= program.size() || program[at + 1].table < 0) continue;
-        const int cur = run.cur;
-        const bool unfinished = cur < static_cast<int>(run.a->tables.size()) && run.a->tables[static_cast<size_t>(cur)] < 0x8000;
-        anim_load(run, at + 1);
+        if (segment && chained) ++at;
+        if (at >= program.size() || program[at].table < 0) continue;
+        const int before = run.table, cur = run.cur;
+        const unsigned next = cur < static_cast<int>(run.a->tables.size()) ? run.a->tables[static_cast<size_t>(cur)] : 0;
+        const bool unfinished = next > 0 && next < 0x8000;
+        anim_load(run, at);
         run.loop = at + 1;
-        if (unfinished) run.cur = cur;
+        if (chained) run.cur = unfinished ? cur : before;       // ($10F9E : finie, elle repasse une fois)
     }
     for (auto& k : walkers_) {                      // sprites ($10FC4)
         if (k.s->slot >= 16 || !(r.movers[mover] >> k.s->slot & 1)) continue;
@@ -438,8 +478,8 @@ void Game::run_segment(int mover, int segment) {
         size_t at = 0;
         for (int n = 0; n < (segment & 3) && at < k.path.size(); ++at) n += k.path[at].delay == RoomSprite::kMarker;
         if (at >= k.path.size() || k.path[at].delay == RoomSprite::kMarker) continue;
-        k.loop = at;                                // en mouvement : pris en fin de segment courant
-        if (!(segment & 2)) walker_load(k, at);
+        k.loop = at;                                // pris en fin de segment courant…
+        if (!chained) walker_load(k, at);           // … ou tout de suite
     }
 }
 
@@ -493,37 +533,51 @@ void Game::place_movers() {
     const Room& r = pack_.rooms()[current_room_];
     movers_hour_ = live().half_hour;
     std::vector<Mover> now(r.movers.size());
+    const int store = kept_movers(current_room_res_);
+    int last = 0;                                   // $10E2A : ceux d'après le dernier nommé par l'horaire restent au départ
     for (const auto& m : r.moves)
-        if (m.half_hour <= movers_hour_ && m.mover < static_cast<int>(now.size())) now[m.mover] = {m.state, m.half_hour};
+        if (m.half_hour <= movers_hour_ && m.mover < static_cast<int>(now.size())) {
+            now[m.mover] = {m.state, m.half_hour};
+            last = std::max(last, m.mover);
+        }
     for (size_t k = 0; k < now.size(); ++k) {
-        if (keeps_movers(current_room_res_) && k < movers_[0].size()) {
-            Mover& kept = movers_[current_room_res_][k];
+        if (store >= 0 && k < movers_[0].size()) {
+            Mover& kept = movers_[static_cast<size_t>(store)][k];
             if (kept.half_hour < now[k].half_hour) kept.state = now[k].state;
             now[k].state = kept.state;
         }
-        run_segment(static_cast<int>(k), now[k].state & 1);
+        if (static_cast<int>(k) <= last) run_segment(static_cast<int>(k), now[k].state & 1);
+    }
+    for (auto& run : anims_) {                      // $12816 : première image de l'état obtenu
+        run.cur = run.table;
+        run.frame = run.a->tables[static_cast<size_t>(run.table)];
     }
 }
 
-void Game::move_with_time(int half_hour) {
+void Game::move_with_time(int half_hour, int step) {
     if (current_room_ < 0 || current_room_ >= static_cast<int>(pack_.rooms().size()) || half_hour <= movers_hour_) return;
     const int from = movers_hour_;
     movers_hour_ = half_hour;
+    // $10E30 ne choisit pas d2, il reçoit ce que l'appelant y a laissé : le mélange des couleurs ($D3AA) quand la lumière
+    // change, sinon le dessin de l'horloge ($1A610), nul sauf si l'aiguille des minutes est entre la demie et l'heure.
+    const bool chained = light_changing(current_room_res_, {half_hour, step}) || (half_hour % 2 && step > 0);
     if (current_room_res_ == 18) run_segment(0, 0);
+    const int store = kept_movers(current_room_res_);
     for (const auto& m : pack_.rooms()[current_room_].moves) {
         if (m.half_hour <= from || m.half_hour > half_hour) continue;
-        if (keeps_movers(current_room_res_) && m.mover < static_cast<int>(movers_[0].size())) {
-            Mover& kept = movers_[current_room_res_][m.mover];
+        if (store >= 0 && m.mover < static_cast<int>(movers_[0].size())) {
+            Mover& kept = movers_[static_cast<size_t>(store)][m.mover];
             if (((kept.state ^ m.state) & 1) == 0) continue;
             kept.state = m.state;
         }
-        run_segment(m.mover, m.state);
+        run_segment(m.mover, m.state, chained);
     }
 }
 
 void Game::toggle_mover(int mover) {
-    if (current_room_ < 0 || !keeps_movers(current_room_res_) || mover < 0 || mover >= static_cast<int>(movers_[0].size())) return;
-    Mover& kept = movers_[current_room_res_][mover];
+    const int store = kept_movers(current_room_res_);
+    if (current_room_ < 0 || store < 0 || mover < 0 || mover >= static_cast<int>(movers_[0].size())) return;
+    Mover& kept = movers_[static_cast<size_t>(store)][mover];
     kept.state = (kept.state & 1) ^ 1;
     kept.half_hour = live().half_hour;
     run_segment(mover, kept.state | 2);
@@ -1183,7 +1237,7 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
     case 51:                                        // attentes de la logique PC (contrôles) ; la nôtre : pause et wait_tune
     case 49: return 0;
     case 41: {                                      // changement d'heure : palette A, B ou C de l'écran (fondu)
-        move_with_time(arg(2));
+        move_with_time(arg(2), arg(4));
         if (pal_set_ok_) { pal_ = lit_palette(pal_set_, current_room_res_, {arg(2), arg(4)}); lit_ = pal_; changed_ = true; }
         // l'Atari ($D19C) les écrit aussi dans la palette courante de la logique
         if (pal_set_ok_ && pal_mem_)
@@ -1255,25 +1309,11 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
             talk_.active = false;
             for (auto& m : markers_) m.shown = false;
             draw_image(r.image, 0, 0);
-            start_anims(r);                         // zones animées du décor Atari (vides dans l'image)
+            start_decor(room, id);
             if (std::getenv("MAUPITI_DEBUG")) {
                 std::fprintf(stderr, "svc24 ressource %d -> lieu %d (%dx%d en %d,%d)\n", id, room + 1, r.image.width,
                              r.image.height, r.image.x, r.image.y);
             }
-            current_room_ = room;
-            current_room_res_ = id;
-            scene_.assign(work_.begin(), work_.end());
-            for (const RoomSprite& s : r.walkers) {
-                if (!moving_sprites) break;
-                Walker k;
-                k.s = &s;
-                k.path = s.path;
-                k.x = s.x;
-                k.y = s.y;
-                walker_load(k, 0);
-                walkers_.push_back(std::move(k));
-            }
-            place_movers();
             music_context_ = id;
             if (jingle_on_ || search_sound_) stop_effects();
             search_sound_ = false;

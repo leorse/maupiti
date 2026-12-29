@@ -231,7 +231,7 @@ void load_anims(const std::vector<uint8_t>& d, Room& room) {
             while (p + 7 < d.size() && w(p) != 0xFFFF) {
                 raw.push_back(w(p));
                 a.program.push_back({-1, static_cast<int>(w(p + 2)), static_cast<int>(w(p + 4)),
-                                     static_cast<int>(w(p + 6))});
+                                     static_cast<int16_t>(w(p + 6))});       // négatif : jouée une fois
                 p += 8;
             }
             p += 2;
