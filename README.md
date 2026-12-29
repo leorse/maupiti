@@ -31,10 +31,8 @@ Ce projet fait tourner la **version Atari ST** de *Maupiti Island* directement s
 
 | | |
 |:---:|:---:|
-| ![Maguy](resources/captures/maguy.png) | ![Bruce](resources/captures/bruce.png) |
-| Maguy | Bruce |
-| ![Juste](resources/captures/juste.png) | ![Anton](resources/captures/anton.png) |
-| Juste | Anton |
+| ![Juste](resources/captures/juste.png) | ![Bruce](resources/captures/bruce.png) |
+| Juste | Bruce |
 
 ## Voix d'origine ou voix améliorées
 
