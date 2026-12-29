@@ -195,12 +195,16 @@ void DebugPanel::draw(Screen& scr, Game* game) {
         if (frozen_) frozen_.reset();
         else frozen_ = std::array<int, 2>{n.confidence, n.energy};
     });
-    x = button(scr, x, 34, "zones à l'écran (F10)", show_zones, [this] { show_zones = !show_zones; });
+    x = button(scr, x, 34, "zones (F10)", show_zones, [this] { show_zones = !show_zones; });
     auto all = [](const auto& flags) { return std::all_of(flags.begin(), flags.end(), [](uint8_t f) { return f != 0; }); };
-    button(scr, x, 34, "toutes les questions", all(s.questions) && all(s.subjects) && all(s.slots), [game] {
+    x = button(scr, x, 34, "toutes les questions", all(s.questions) && all(s.subjects) && all(s.slots), [game] {
         GameState n = game->live();
         n.unlock_interrogations();
         game->set_live(n);
+    });
+    button(scr, x, 34, game->original_voice ? "voix originales" : "voix améliorées", game->original_voice, [this, game] {
+        game->original_voice = !game->original_voice;
+        if (set_voices) set_voices(game->original_voice);
     });
     x = 6;
     for (auto [t, name] : {std::pair{Go, "ALLER"}, {Place, "LIEU"}, {Talk, "INTERROGER"}, {Lines, "REPLIQUES"}})

@@ -3,11 +3,11 @@
 #include <array>
 
 #include "game.hpp"
-#include "logic/legacy.hpp"
+#include "logic/variables.hpp"
 
 namespace maupiti {
 
-using namespace legacy;
+using namespace vars;
 
 namespace {
 constexpr int kPaper = 3;                           // archive des documents : page, livre, carnet
@@ -120,7 +120,7 @@ logic::Task<> Game::read_book(int book) {
                         break;
                     }
             if (in.button) break;
-            co_await bridge_.next_slice();
+            co_await runner_.next_slice();
         }
         if (in.button == 2 && ds16(kLastBookTitle) != -1) set_ds16(kBookTitle, ds16(kLastBookTitle));
         const int title = ds16(kBookTitle);

@@ -5,11 +5,11 @@
 #include <fstream>
 
 #include "game.hpp"
-#include "logic/legacy.hpp"
+#include "logic/variables.hpp"
 
 namespace maupiti {
 
-using namespace legacy;
+using namespace vars;
 
 namespace {
 constexpr int kBarHeight = 12, kRow = 12;
@@ -124,8 +124,8 @@ logic::Task<> Game::main_menu() {
     do {
         if (menu != kYourself && menu != kFile) {
             resume_time();
-            clock({.hourly = true, .full_dial = true, .shown = true, .energy = true, .energy_shown = true,
-                            .extras = true, .noises = true});
+            co_await clock_and_noises({.hourly = true, .full_dial = true, .shown = true, .energy = true, .energy_shown = true,
+                                       .extras = true});
         }
         if (ds8(kEnd)) break;
         if (interrogate >= 0 && host_.idle()) {     // mode de test : un clic sur le nom de la personne
@@ -199,7 +199,7 @@ logic::Task<> Game::main_menu() {
             resume_time();
         }
         set_ds16(kMenu, menu);
-        if (!line && !ds8(kEnd) && !busy()) co_await bridge_.next_slice();
+        if (!line && !ds8(kEnd) && !busy()) co_await runner_.next_slice();
     } while (!line && !ds8(kEnd) && !busy());
 
     set_ds16(kMenuLine, line);

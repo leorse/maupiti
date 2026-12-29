@@ -14,6 +14,7 @@ namespace maupiti {
 
 // Texte UTF-8 -> indices de glyphes de la police du jeu (caractères absents ignorés).
 std::vector<uint8_t> glyphs_from_utf8(const std::string& s);
+std::string utf8_from_glyphs(const std::vector<uint8_t>& glyphs);
 // Largeur en pixels d'une chaîne de glyphes.
 int text_width(const Font& f, const std::vector<uint8_t>& g);
 

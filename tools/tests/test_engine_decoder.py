@@ -3,8 +3,8 @@
 pixels que le décodeur Python de référence (tools/maupiti/gfx.py).
 
 Usage :
-    engine/build/maupiti.exe --pack out/pack --dump-indices out/test_idx
-    python tools/tests/test_engine_decoder.py out/pack out/test_idx
+    engine/build/maupiti.exe --data data --dump-indices out/test_idx
+    python tools/tests/test_engine_decoder.py data out/test_idx
 """
 import os
 import struct
@@ -12,8 +12,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from maupiti.gfx import decode_image  # noqa: E402
-from maupiti.pc.container import image_run  # noqa: E402
+from maupiti.gfx import decode_image, image_run  # noqa: E402
 
 
 def read_idx(path):

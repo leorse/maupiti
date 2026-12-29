@@ -4,11 +4,11 @@
 #include <algorithm>
 
 #include "game.hpp"
-#include "logic/legacy.hpp"
+#include "logic/variables.hpp"
 
 namespace maupiti {
 
-using namespace legacy;
+using namespace vars;
 
 namespace {
 
@@ -48,10 +48,10 @@ logic::Task<bool> Game::pick_zone(Pick what) {
         if (in.button == 2 && ds8(kRightClickUsed)) in.button = 0;
         set_ds16(kMouseX, in.x);
         set_ds16(kMouseY, in.y);
-        clock({.hourly = true, .full_dial = true, .shown = true, .energy = true, .energy_shown = true,
-                        .extras = true, .noises = true});
+        co_await clock_and_noises({.hourly = true, .full_dial = true, .shown = true, .energy = true, .energy_shown = true,
+                                   .extras = true});
         if (in.button || ds8(kEnd)) break;
-        co_await bridge_.next_slice();
+        co_await runner_.next_slice();
     }
     if (ds8(kEnd)) co_return false;
     if (what == Pick::Lens) { in.x += 6; in.y += 6; }                       // centre de la loupe
@@ -74,10 +74,10 @@ logic::Task<bool> Game::pick_zone(Pick what) {
 }
 
 // Ce que le départ déclenche : la herse du puits retombe, la marée noie, les bénitiers se remettent en place
-void Game::leave_room(GameState& s, int to) {
+logic::Task<> Game::leave_room(GameState& s, int to) {
     if (s.room == 16 && to == 10 && s.exits_open[15] == 2) {
         call_service(50, {0, 1});
-        call_service(51, {0, 10});
+        co_await pause(10);
         s.exits_open[15] = 1;
     }
     if (s.room == 10 && to == 16 && !low_tide(s.half_hour)) end_with(1, kDrowned);
@@ -95,14 +95,14 @@ logic::Task<> Game::travel(int exit) {
     s.last_visit[s.room - 1] = s.half_hour;
     // (l'original module la durée selon la forme, mais son calcul entier donne toujours la durée de la table)
     set_ds16(kClockDebt, ds16(kClockDebt) + way.duration);
-    leave_room(s, way.room);
+    co_await leave_room(s, way.room);
     if (way.kind == LogicTables::Exit::Room) s.room = static_cast<int16_t>(way.room);
     set_live(s);
 
     if (way.kind == LogicTables::Exit::Room) set_cursor(5, 4);
     else if (way.kind == LogicTables::Exit::Death) end_with(1, way.room);
     else if (way.kind == LogicTables::Exit::OnScreen) {
-        call_service(51, {0, 15});
+        co_await pause(15);
         co_await pick_zone();
         if (ds8(kEnd)) co_return;
         s = live();

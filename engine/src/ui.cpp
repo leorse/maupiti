@@ -6,13 +6,21 @@
 
 namespace maupiti {
 
-std::vector<uint8_t> glyphs_from_utf8(const std::string& s) {
+namespace {
+const std::map<char32_t, uint8_t>& special_glyphs() {
     static const std::map<char32_t, uint8_t> special = {
         {U' ', 0x4C}, {U'.', 0x54}, {U',', 0x55}, {U':', 0x57}, {U'!', 0x58}, {U'?', 0x59}, {U'(', 0x5B},
         {U')', 0x5C}, {U'-', 0x5E}, {U'+', 0x5D}, {U'/', 0x5A}, {U'=', 0x5F}, {U'\'', 0x53}, {U'"', 0x52},
         {U'%', 0x51}, {U';', 0x56}, {U'é', 0x43}, {U'è', 0x46}, {U'ê', 0x44}, {U'à', 0x41}, {U'â', 0x3F},
         {U'ç', 0x42}, {U'î', 0x47}, {U'ï', 0x48}, {U'ô', 0x49}, {U'û', 0x4E}, {U'ù', 0x4F}, {U'ë', 0x45},
+        {U'ö', 0x4A}, {U'ò', 0x4B}, {U'ü', 0x50}, {U'°', 0x60}, {U'\n', 0x65},
     };
+    return special;
+}
+}  // namespace
+
+std::vector<uint8_t> glyphs_from_utf8(const std::string& s) {
+    const auto& special = special_glyphs();
     std::vector<uint8_t> out;
     for (size_t i = 0; i < s.size();) {
         char32_t c = static_cast<unsigned char>(s[i]);
@@ -26,6 +34,20 @@ std::vector<uint8_t> glyphs_from_utf8(const std::string& s) {
         else if (c >= U'A' && c <= U'Z') out.push_back(static_cast<uint8_t>(0x1B + (c - U'A')));
         else if (c >= U'0' && c <= U'9') out.push_back(static_cast<uint8_t>(0x35 + (c - U'0')));
         else if (auto it = special.find(c); it != special.end()) out.push_back(it->second);
+    }
+    return out;
+}
+
+std::string utf8_from_glyphs(const std::vector<uint8_t>& glyphs) {
+    std::string out;
+    for (const uint8_t g : glyphs) {
+        char32_t c = U'?';
+        if (g >= 1 && g <= 26) c = U'a' + (g - 1);
+        else if (g >= 0x1B && g < 0x35) c = U'A' + (g - 0x1B);
+        else if (g >= 0x35 && g <= 0x3E) c = U'0' + (g - 0x35);
+        else for (const auto& [letter, glyph] : special_glyphs()) if (glyph == g) c = letter;
+        if (c < 0x80) out += static_cast<char>(c);
+        else { out += static_cast<char>(0xC0 | c >> 6); out += static_cast<char>(0x80 | (c & 0x3F)); }
     }
     return out;
 }

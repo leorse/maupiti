@@ -1,7 +1,8 @@
 # Voix : problèmes à reprendre
 
 Relevé des défauts de voix constatés en jouant. À traiter ensemble, quand le générateur sera réinstallé
-(`third_party/tts/qwen` et `out/pc/texts.json` manquent sur ce PC ; voir `tools/tts/README.md`).
+(`third_party/tts/qwen` manque sur ce PC ; les textes s'obtiennent par `maupiti.exe --textes out/textes.json` ; voir
+`tools/tts/README.md`).
 
 ## Fichiers à générer (20)
 

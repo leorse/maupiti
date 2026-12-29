@@ -4,11 +4,11 @@
 #include <algorithm>
 
 #include "game.hpp"
-#include "logic/legacy.hpp"
+#include "logic/variables.hpp"
 
 namespace maupiti {
 
-using namespace legacy;
+using namespace vars;
 
 namespace {
 constexpr int kRoomTexts = 0x1C6;                   // nom de chaque lieu

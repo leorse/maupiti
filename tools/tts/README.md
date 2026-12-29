@@ -30,12 +30,14 @@ sa propre licence (voir la fiche du modèle sur huggingface.co/rhasspy/piper-voi
 ## Générer
 
 ```sh
+# textes du jeu, lus dans les données Atari (à faire une fois)
+engine/build/maupiti.exe --textes out/textes.json
 # toutes les répliques, voix masculine
-python tools/tts/generate.py out/pc/texts.json out/pack/voice --engine piper --voice fr_FR-tom-medium
+python tools/tts/generate.py out/textes.json out/pack/voice --engine piper --voice fr_FR-tom-medium
 # quelques textes avec une autre voix
-python tools/tts/generate.py out/pc/texts.json out/tts/essai --voice fr_FR-siwis-medium --ids 1579-1588
+python tools/tts/generate.py out/textes.json out/tts/essai --voice fr_FR-siwis-medium --ids 1579-1588
 # voix Windows
-python tools/tts/generate.py out/pc/texts.json out/tts/windows --engine windows
+python tools/tts/generate.py out/textes.json out/tts/windows --engine windows
 ```
 
 Seuls les textes modifiés (ou le changement de voix) sont régénérés
@@ -50,7 +52,7 @@ d'intonation de chaque moteur et une consigne de jeu par réplique
 (`directions`, utilisée par le style « dirigé » de Qwen).
 
 ```sh
-python tools/tts/variants.py out/pc/texts.json out/pack --ids 1379-1383 [--engines xtts,qwen]
+python tools/tts/variants.py out/textes.json out/pack --ids 1379-1383 [--engines xtts,qwen]
 ```
 
 → `out/pack/voices/<voix>__<style>/NNNN.wav` et `voices.txt` (seules les variantes
@@ -88,7 +90,7 @@ uv venv xtts --python 3.12 && uv pip install --python xtts --torch-backend=auto 
 ### Contrôle objectif
 
 ```sh
-third_party/tts/qwen/Scripts/python tools/tts/check.py out/pc/texts.json out/pack/voices
+third_party/tts/qwen/Scripts/python tools/tts/check.py out/textes.json out/pack/voices
 ```
 
 Whisper retranscrit chaque fichier (taux d'erreur en caractères = intelligibilité),
@@ -138,7 +140,7 @@ précédente du générateur sont convertis en `.ogg` au lancement, sans rien r�
 `voix/voix manquante.wav` aussi). Les voix de référence restent en WAV : elles servent d'entrée au clonage.
 Qualité Vorbis : `OGG_COMPRESSION` en tête du script. Options : `--only Maguy,Roy`, `--limit N`, `--force`,
 `--dry-run`, `--plain`.
-Les couples viennent de `voix/repliques.json` (`tools/emu/attribution.py`). Les couples où le personnage se
+Les couples viennent de `voix/repliques.json`. Les couples où le personnage se
 nomme lui-même (« Anita : J'étais avec Anita ») sont écartés (31). Autres commandes :
 `--list` (écrit `out/tts/repliques_personnages.md` : qui dit quoi, fichier, phrase, prononciation),
 `--only Anita --candidates 4` (4 voix candidates dans `out/tts/refs_candidates/`),

@@ -27,13 +27,14 @@ public:
     bool ok() const { return ok_; }
     void update(uint32_t elapsed_ms);   // avance le script ; vrai changement d'image -> changed()
     bool done() const { return ok_ && pc_ >= script_.size() && !dissolving_ && wait_us_ <= 0 && !music_wait_; }
-    // mémoire du pilote son (AtariMusic::peek32) ; sans elle, l'attente de la musique dure 1 s
-    std::function<uint32_t(unsigned)> peek;
+    // avancée de la musique du titre (AtariMusic::score_position) ; sans elle, l'attente de la musique dure 1 s
+    std::function<uint32_t()> score_position;
+    std::function<bool()> title_over;   // la musique du titre est finie
     // lancement de la musique du titre : le pilote reste suspendu ($17C = 1) jusqu'à la fin de la première
     // dissolution (clr.w $17C en $73EE4)
     std::function<void()> start_music;
     // fin du générique comme l'Atari : script terminé et musique du titre finie (la partie démarre seule)
-    bool finished() const { return done() && peek && (peek(0x37A0) >> 24) != 0; }
+    bool finished() const { return done() && title_over && title_over(); }
     bool changed() { const bool c = changed_; changed_ = false; return c; }
     void render(Screen& scr) const;
 

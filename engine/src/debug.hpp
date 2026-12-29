@@ -24,6 +24,7 @@ public:
 
     // relance la partie dans cet état ; interrogate : personne à interroger aussitôt (-1 : personne)
     std::function<void(const GameState&, const std::vector<Game::Summon>&, int interrogate)> restart;
+    std::function<void(bool original)> set_voices;  // voix de l'original ou voix enregistrées
     std::function<void(int text, int person)> say;  // dit une réplique avec la voix du personnage
 
     void draw(Screen& scr, Game* game);             // game nul : pas de partie en cours

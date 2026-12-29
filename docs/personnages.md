@@ -56,7 +56,7 @@ texte 1137 + u. Faute de l'avoir vu, toutes les attributions précédentes étai
 réplique. Corrigé, tout concorde avec le jeu PC réel (Bruce : « Oui, matelot ? », avis sur Maguy « Une
 sacrée bonne femme », sur Sue « Un beau brin de fille », sur Anita « Prolos de tous les rades… », nuit du
 30 « On a jeté l'ancre vers 2 heures du matin »). L'ordre des personnages est bien celui du menu.
-Matrice lisible : `python tools/emu/matrice.py` → `out/tts/matrice_dialogues.md`.
+(Outils retirés le 29/12/2026, voir docs/architecture.md § 18.)
 Réactions conditionnelles (dérangement, insistance, argent, menace, refus) : communes aux 9 personnages.
 Les règles « Argumenter » (réponses conditionnelles) sont décodées : 445 répliques sur 450 attribuées,
 1174 couples (personnage, réplique). Restent 5 répliques (refus d'être soudoyé, objets…).

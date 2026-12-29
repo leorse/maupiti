@@ -13,14 +13,18 @@
 #include <cctype>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
 
 #include "originals.hpp"
 #include "pack.hpp"
+#include "zip.hpp"
 
 namespace maupiti {
 namespace fs = std::filesystem;
@@ -48,43 +52,76 @@ std::string upper(std::string s) {
 
 struct Originals {
     std::optional<Disk> disk1, disk2;
+    bool other_format = false;                      // vu aussi : des images ou des archives que le jeu ne lit pas
 };
 
-// Les disquettes sont reconnues à leur contenu.
+// Un dossier du disque, ou un dossier dans un zip (chemin du zip, dossier interne)
+using Folder = std::pair<fs::path, std::string>;
+struct Image {
+    std::string label;                              // pour les messages
+    std::function<Bytes()> read;
+};
+
+// Images de disquettes d'Atari ST et archives courantes, sauf .STX et .ZIP
+bool is_other_format(const std::string& name) {
+    static constexpr std::array<std::string_view, 15> kOther = {".ST", ".STT", ".MSA", ".DIM", ".IPF", ".CTR", ".RAW", ".SCP",
+                                                                ".HFE", ".KFX", ".RAR", ".7Z", ".GZ", ".TAR", ".LZH"};
+    return std::any_of(kOther.begin(), kOther.end(), [&](std::string_view e) { return name.ends_with(e); });
+}
+
+// Les disquettes sont reconnues à leur contenu, dans les dossiers comme dans les zip.
 // S'il y a plusieurs jeux de disquettes, celui qui a le moins de pistes abîmées est retenu.
 Originals find_originals(const std::vector<fs::path>& sources) {
-    std::map<fs::path, std::map<std::string, fs::path>> dirs;       // dossier -> fichiers utiles
-    std::vector<fs::path> order;                                    // dossiers, dans l'ordre des sources
+    Originals out;
+    std::map<Folder, std::map<std::string, Image>> dirs;            // dossier -> images .STX
+    std::vector<Folder> order;                                      // dossiers, dans l'ordre des sources
     for (const auto& root : sources) {
         std::error_code ec;
         fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
-        std::set<fs::path> found;
+        std::set<Folder> found;
+        auto add = [&](const Folder& dir, const std::string& name, Image image) {
+            if (name.ends_with(".STX")) {
+                dirs[dir][name] = std::move(image);
+                found.insert(dir);
+            } else if (is_other_format(name)) {
+                out.other_format = true;
+            }
+        };
         for (; !ec && it != end; it.increment(ec)) {
             std::error_code file_ec;
             if (!it->is_regular_file(file_ec)) continue;
-            const std::string name = upper(it->path().filename().string());
-            if (!name.ends_with(".STX")) continue;
-            const fs::path dir = it->path().parent_path();
-            dirs[dir][name] = it->path();
-            found.insert(dir);
+            const fs::path path = it->path();
+            const std::string name = upper(path.filename().string());
+            if (!name.ends_with(".ZIP")) {
+                add({path.parent_path(), ""}, name, {path.string(), [path] { return read_file(path); }});
+                continue;
+            }
+            try {
+                for (const ZipEntry& z : list_zip(path)) {
+                    const size_t slash = z.name.rfind('/') + 1;     // 0 : à la racine du zip
+                    add({path, z.name.substr(0, slash)}, upper(z.name.substr(slash)),
+                        {path.string() + " : " + z.name, [path, z] { return read_zip(path, z); }});
+                }
+            } catch (const std::runtime_error& e) {
+                std::fprintf(stderr, "%s ignoré : %s\n", path.string().c_str(), e.what());
+            }
         }
         for (const auto& d : found)
             if (std::find(order.begin(), order.end(), d) == order.end()) order.push_back(d);
     }
 
-    Originals out;
     int best = -1;
     std::optional<Disk> spare[2];                   // disquettes trouvées seules dans leur dossier
     for (const auto& dir : order) {
         const auto& files = dirs[dir];
         std::optional<Disk> pair[2];
-        for (const auto& [name, path] : files) {
+        for (const auto& [name, image] : files) {
             try {
-                Disk d = read_disk(read_file(path));
+                Disk d = read_disk(image.read());
                 auto& slot = pair[d.number - 1];
                 if (!slot || d.bad_tracks < slot->bad_tracks) slot = std::move(d);
             } catch (const std::runtime_error& e) {
-                std::fprintf(stderr, "%s ignoré : %s\n", path.string().c_str(), e.what());
+                std::fprintf(stderr, "%s ignoré : %s\n", image.label.c_str(), e.what());
             }
         }
         if (pair[0] && pair[1]) {
@@ -138,9 +175,9 @@ Files build(const Originals& src) {
         out[ui[k]] = *e;
     }
 
-    // polices et alphabet (0, 1), textes (7, 8), tables (9), état de départ (23), son (pilote, banques), médias, lieux (ambiance : entrée 2 ; animations : entrée 3)
+    // polices et alphabet (0, 1), textes (7, 8), tables (9), état de départ (23), son (pilote, banques), médias, voix (16 sons des phonèmes, 17 script phonétique), lieux (ambiance : entrée 2 ; animations : entrée 3)
     out["atari/map.bin"] = atari.map;
-    std::vector<int> wanted = {0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 18, 19, 20, 21, 22, 23, 54, 55, 60, 61, 62, 63, 64};
+    std::vector<int> wanted = {0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 54, 55, 60, 61, 62, 63, 64};
     for (int arc = 24; arc <= 52; ++arc) wanted.push_back(arc);
     for (int arc : wanted) {
         const auto a = atari.entries.find(arc);
@@ -163,7 +200,7 @@ bool has_size(const fs::path& p, uintmax_t size) {
 
 // fichiers absents des données extraites par une version antérieure du jeu
 constexpr std::array kNeeded = {"atari/arc07/entry000.bin", "atari/arc08/entry000.bin", "atari/arc09/entry000.bin",
-                                "atari/arc23/entry000.bin"};
+                                "atari/arc16/entry000.bin", "atari/arc17/entry000.bin", "atari/arc23/entry000.bin"};
 
 bool complete(const fs::path& data) {
     std::ifstream f(data / kManifest);
@@ -213,7 +250,7 @@ bool ensure_data(const fs::path& data, const std::vector<fs::path>& sources) {
         if (!src.disk2) msg += "\n - disquette 2 de la version Atari ST (image .STX)";
         msg += "\n\nDossiers parcourus :";
         for (const auto& s : sources) msg += "\n - " + fs::absolute(s, ec).lexically_normal().string();
-        throw std::runtime_error(msg);
+        throw MissingDisks(msg, src.other_format);
     }
     if (const int bad = src.disk1->bad_tracks + src.disk2->bad_tracks)
         std::fprintf(stderr, "Attention : %d piste(s) abîmée(s) sur les disquettes, des données seront fausses\n", bad);

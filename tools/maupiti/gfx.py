@@ -205,7 +205,16 @@ class _Decoder:
                 self.nibble_flag = False
                 decom_index = decom_code >> 8
             self.lookup_value = 0
+            # largeur impaire : les méthodes décodent une colonne de bourrage, que le jeu ne dessine pas ; on remet ce
+            # qu'elle recouvre (morceau voisin), comme engine/src/lankhor_image.cpp
+            pad_at = range(0)
+            if self.x_size & 1:
+                first = MARGIN + self.yp * WIDTH + self.xp + self.x_size
+                pad_at = range(first, first + self.y_size * WIDTH, WIDTH)
+            pad = [self.out[i] for i in pad_at]
             getattr(self, f"_m{decom_index}", self._unknown)(decom_index, lookup_bytes)
+            for i, v in zip(pad_at, pad):
+                self.out[i] = v
             if decom_index == 0:
                 ps_start = self._ps_start0
             cur = ps_start
@@ -660,3 +669,22 @@ def st_palette_to_rgb(words: list[int]) -> list[tuple[int, int, int]]:
 
 def parse_palette(data: bytes, off: int = 0) -> list[int]:
     return list(struct.unpack_from(">16H", data, off))
+
+
+def image_run(b: bytes, start: int = 0) -> list[tuple[int, int]]:
+    """Suite d'images consécutives : [(offset, taille)], s'arrête à la première invalide."""
+    out = []
+    p = start
+    while p + 18 <= len(b):
+        if b[p] not in (0, 1) or b[p + 1] == 0:
+            break
+        try:
+            n = image_size(b[p:])
+            if n > len(b) - p:
+                break
+            decode_image(b[p:p + n])
+        except (GfxError, IndexError, ValueError):
+            break
+        out.append((p, n))
+        p += n
+    return out

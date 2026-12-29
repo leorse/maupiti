@@ -309,46 +309,4 @@ bool is_room(View b) {
     }
 }
 
-Bytes unlzexe(View exe) {
-    if (exe.size() < 0x20 || be32(exe, 0x1C) != 0x4C5A3931) fail("MAUPITI1.EXE : pas un exécutable LZEXE 0.91");
-    const View src = exe.subspan(std::min<size_t>(le16(exe, 8) * 16, exe.size()));
-    size_t p = 0;
-    auto byte = [&]() -> unsigned { return u8(src, p++); };
-    auto word = [&]() { const unsigned lo = byte(); return lo | (byte() << 8); };
-    unsigned buf = word(), count = 16;
-    auto bit = [&]() {
-        const unsigned b = buf & 1;
-        buf >>= 1;
-        if (--count == 0) { buf = word(); count = 16; }
-        return b;
-    };
-    Bytes out;
-    for (;;) {
-        if (bit()) {
-            out.push_back(static_cast<uint8_t>(byte()));
-            continue;
-        }
-        size_t len, back;                           // copie de `len` octets pris `back` octets plus tôt
-        if (!bit()) {
-            const unsigned hi = bit();
-            len = hi * 2 + bit() + 2;
-            back = 256 - byte();
-        } else {
-            const unsigned lo = byte(), hi = byte();
-            back = 0x2000 - (((hi & 0xF8) << 5) | lo);
-            len = hi & 7;
-            if (len == 0) {
-                len = byte();
-                if (len == 0) return out;
-                if (len == 1) continue;             // changement de segment
-                ++len;
-            } else {
-                len += 2;
-            }
-        }
-        if (back > out.size()) fail("MAUPITI1.EXE : données compressées incohérentes");
-        for (; len > 0; --len) out.push_back(out[out.size() - back]);
-    }
-}
-
 }  // namespace maupiti::originals

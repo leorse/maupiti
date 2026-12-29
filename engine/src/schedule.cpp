@@ -4,11 +4,11 @@
 #include <algorithm>
 
 #include "game.hpp"
-#include "logic/legacy.hpp"
+#include "logic/variables.hpp"
 
 namespace maupiti {
 
-using namespace legacy;
+using namespace vars;
 
 namespace {
 
@@ -170,23 +170,24 @@ void Game::half_hour_events(const Clock& c) {
 }
 
 // Bruits entendus de certains lieux à cette demi-heure
-void Game::hear_noises() {
+logic::Task<> Game::hear_noises() {
     const GameState s = live();
     for (const auto& n : pack_.tables().noises(s.half_hour)) {
         if (std::find(n.rooms.begin(), n.rooms.end(), s.room) == n.rooms.end()) continue;
         bank_sound(0x3D);
         say(ds16(kCursor), kNarration, n.text, true);
-        if (s.room == kCabin) call_service(51, {0, 0x6E});
+        if (s.room == kCabin) co_await pause(110);
+        co_await wait_tune();                       // le jeu reprend quand le bruit est fini
     }
 }
 
-void Game::clock(Clock c) {
+bool Game::clock(Clock c) {
     GameState s = live();
     if (s.energy < 0) end_with(1, kExhausted + host_.random(0, 1));
     if (!ds8(kEnd) && s.confidence < 0) end_with(2, kDistrusted + host_.random(0, 1));
-    if (ds8(kEnd)) return;
+    if (ds8(kEnd)) return false;
     const int elapsed = ds16(kClockDebt) + ticks();
-    if (elapsed < 60 && !c.now) return;
+    if (elapsed < 60 && !c.now) return false;
     set_ds16(kClockDebt, elapsed % 60);
     s.step = static_cast<int16_t>(s.step + elapsed / 60);
     if (s.step > 5 || c.now) {
@@ -214,9 +215,14 @@ void Game::clock(Clock c) {
     s = live();
     if (c.shown && !ds8(kGameOver)) call_service(41, {0, s.step, 0, s.half_hour, 0, s.room});
     set_ticks(0);
-    if (!c.noises || ds8(kGameOver) || ds8(kNoisesHeard)) return;
+    if (!c.noises || ds8(kGameOver) || ds8(kNoisesHeard)) return false;
     set_ds8(kNoisesHeard, 1);
-    hear_noises();
+    return true;
+}
+
+logic::Task<> Game::clock_and_noises(Clock c) {
+    c.noises = true;
+    if (clock(c)) co_await hear_noises();
 }
 
 }  // namespace maupiti

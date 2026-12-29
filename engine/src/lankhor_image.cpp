@@ -135,10 +135,11 @@ public:
             lookup_value_ = 0;
             // largeur impaire : les méthodes décodent une colonne de bourrage (largeur arrondie au pair), que la
             // version Atari ne dessine pas ; sinon elle écrase le morceau voisin déjà posé (trous noirs d'un
-            // pixel de large au bord des zones animées, devant chez Maguy)
+            // pixel de large au bord des zones animées, devant chez Maguy), ou au bord droit de l'écran le début de la
+            // ligne suivante (vagues du lieu 29)
             std::vector<uint8_t> pad;
             const int pad_x = xp_ + x_size_;
-            if ((x_size_ & 1) && pad_x < kWidth)
+            if (x_size_ & 1)
                 for (int y = 0; y < y_size_; ++y) pad.push_back(out_[kMargin + (yp_ + y) * kWidth + pad_x]);
             run_method(decom_index, lookup_bytes, ps_start);
             for (int y = 0; y < static_cast<int>(pad.size()); ++y) out_[kMargin + (yp_ + y) * kWidth + pad_x] = pad[y];

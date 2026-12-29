@@ -179,7 +179,7 @@ void Intro::update(uint32_t elapsed_ms) {
     clock_ms_ += elapsed_ms;
     if (music_wait_) {
         music_waited_us_ += elapsed_ms * 1000.0;
-        if (peek ? peek(0x37AA) == music_mark_ : music_waited_us_ < 1e6) return;
+        if (score_position ? score_position() == music_mark_ : music_waited_us_ < 1e6) return;
         music_wait_ = false;
         wait_us_ = 0;
     }
@@ -200,7 +200,7 @@ void Intro::update(uint32_t elapsed_ms) {
         case 4: wait_us_ += op.a * 18 / 8.0; break;   // boucle subq.l / bgt : 18 cycles à 8 MHz
         case 5:                                     // $73F92 : attente de l'événement suivant de la partition
             music_wait_ = true;
-            music_mark_ = peek ? peek(0x37AA) : 0;
+            music_mark_ = score_position ? score_position() : 0;
             music_waited_us_ = 0;
             wait_us_ = 0;
             return;

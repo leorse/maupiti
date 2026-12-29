@@ -109,22 +109,30 @@ AtariMusic::~AtariMusic() {
 
 void AtariMusic::callback(void* self, Uint8* stream, int len) {
     auto* m = static_cast<AtariMusic*>(self);
-    m->snd_->render(reinterpret_cast<int16_t*>(stream), len / 2, 44100);
+    auto* out = reinterpret_cast<int16_t*>(stream);
+    const int n = len / 2;
+    m->snd_->render(out, n, 44100);
+    const float from = m->heard_, to = m->volume_;
+    m->heard_ = to;
+    if (from == 1.0f && to == 1.0f) return;
+    for (int k = 0; k < n; ++k)                      // passage progressif d'un volume à l'autre
+        out[k] = static_cast<int16_t>(static_cast<float>(out[k]) * (from + (to - from) * static_cast<float>(k + 1) / static_cast<float>(n)));
 }
 
-void AtariMusic::title() { if (ok()) snd_->title(); }
-void AtariMusic::music(int bank) { if (ok()) snd_->music(bank); }
-void AtariMusic::effect(int bank, unsigned call, int duration) { if (ok()) snd_->effect(bank, call, duration); }
-void AtariMusic::room(int bank, int room_archive) { if (ok()) snd_->room(bank, room_archive); }
-void AtariMusic::call(unsigned vector, unsigned d0, unsigned poke_addr, unsigned poke_value) {
-    if (ok()) snd_->call(vector, d0, poke_addr, poke_value);
+void AtariMusic::freeze(bool on) { if (dev_) SDL_PauseAudioDevice(dev_, on); }
+void AtariMusic::title() { freeze(false); if (ok()) snd_->title(); }
+void AtariMusic::music(int bank) { freeze(false); if (ok()) snd_->music(bank); }
+void AtariMusic::effect(int bank, unsigned call, int duration) { freeze(false); if (ok()) snd_->effect(bank, call, duration); }
+void AtariMusic::room(int bank, int room_archive) { freeze(false); if (ok()) snd_->room(bank, room_archive); }
+void AtariMusic::call(unsigned vector, unsigned d0, int level) {
+    if (ok()) snd_->call(vector, d0, level);
 }
-void AtariMusic::sample(int n, int rate) { if (ok()) snd_->sample(n, rate); }
-void AtariMusic::ambience(int room_archive) { if (ok()) snd_->ambience(room_archive); }
+void AtariMusic::sample(int n, int rate) { freeze(false); if (ok()) snd_->sample(n, rate); }
+void AtariMusic::ambience(int room_archive) { freeze(false); if (ok()) snd_->ambience(room_archive); }
 bool AtariMusic::sample_playing() const { return ok() && snd_->sample_playing(); }
 void AtariMusic::stop() { if (ok()) snd_->stop(); }
 bool AtariMusic::busy(int channel) const { return ok() && snd_->channel_busy(channel); }
-uint32_t AtariMusic::peek32(unsigned a) const { return ok() ? snd_->mem32(a) : 0; }
+uint32_t AtariMusic::score_position() const { return ok() ? snd_->score_position() : 0; }
 double AtariMusic::seconds() const { return ok() ? snd_->seconds() : 0; }
 int AtariMusic::bank_for_room(int room) const {
     return room >= 0 && room < static_cast<int>(room_bank_.size()) ? room_bank_[room] : -1;

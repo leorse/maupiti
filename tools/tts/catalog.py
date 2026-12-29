@@ -80,7 +80,7 @@ def main() -> int:
     ap.add_argument("--out", default=os.path.join(ROOT, "out", "tts", "catalogue.md"))
     a = ap.parse_args()
     base = os.path.dirname(os.path.abspath(a.out))
-    texts = [t["text"] for t in json.load(open(os.path.join(ROOT, "out", "pc", "texts.json"), encoding="utf-8"))]
+    texts = [t["text"] for t in json.load(open(os.path.join(ROOT, "out", "textes.json"), encoding="utf-8"))]
     cfg = json.load(open(os.path.join(HERE, "voices.json"), encoding="utf-8"))
     directions = cfg.get("directions", {})
     vdir = os.path.join(ROOT, "out", "pack", "voices")
