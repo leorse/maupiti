@@ -55,6 +55,7 @@ struct Outcome {
 Outcome play(const Pack& pack, const std::filesystem::path& dir, const Case& c, bool original) {
     Game game(pack, dir, nullptr);
     game.original_logic = original;
+    game.transitions = false;
     game.moving_sprites = false;                    // départs décalés de quelques trames d'une logique à l'autre
     game.clock_stopped = true;                      // seul le trajet fait passer le temps
     game.from = start_of(pack, c);

@@ -7,6 +7,7 @@
 //   maupiti --data DIR --screenshot N F.bmp    rend le lieu N (palette A) dans un BMP et quitte
 //   maupiti --data DIR --dump-indices DIR2     écrit les images décodées (tests de non-régression)
 //   maupiti --data DIR --say N [--speaker C]   joue la voix du texte N (personnage C) et quitte
+//   maupiti --voix originales|ameliorees       voix de synthèse de l'Atari ou voix enregistrées (F9 : en changer)
 //   maupiti --test                             ouvre aussi la fenêtre de test (F9) ; avec --lieu N (1-30),
 //                                              --heure [31-|1-]HH:MM et --interroger P (0-8, ordre du menu), la partie
 //                                              commence là. Avec --screenshot partie : captures de contrôle
@@ -34,7 +35,9 @@
 #include "atari_sound.hpp"
 #include "crash_log.hpp"
 #include "debug.hpp"
+#include "effect_check.hpp"
 #include "extract.hpp"
+#include "face_check.hpp"
 #include "audio.hpp"
 #include "jukebox.hpp"
 #include "media.hpp"
@@ -43,6 +46,7 @@
 #include "intro.hpp"
 #include "pack.hpp"
 #include "screen.hpp"
+#include "sound_check.hpp"
 #include "travel_check.hpp"
 #include "ui.hpp"
 
@@ -242,6 +246,13 @@ int dump_indices(const Pack& pack, const fs::path& out) {
 
 }  // namespace
 
+// Réplique k (à partir de 0) dite par la synthèse vocale de l'original
+bool play_original(Audio& audio, const PhoneticScript& script, int k, int pitch) {
+    SynthVoice voice;
+    script.read(k + 1, pitch, 0, &voice);
+    return audio.play(voice.wave(audio.rate()));
+}
+
 // Voix générées (versionnées dans le dépôt, dossier « voix/ » à côté du lancement) ; à défaut, dans le paquet.
 fs::path g_pack_dir = "data";
 fs::path voices_dir() { return fs::exists("voix/personnages") ? fs::path("voix/personnages") : g_pack_dir / "voice_chars"; }
@@ -259,6 +270,7 @@ int main(int argc, char** argv) {
     int shot_room = -1;
     fs::path shot_file, dump_dir;
     int say = -1, say_speaker = -1;
+    bool original_voices = false;
     bool viewer_only = false, test_mode = false;
     TestStart test_start;
     fs::path save_file;                                 // --partie : autre fichier de sauvegarde
@@ -285,6 +297,14 @@ int main(int argc, char** argv) {
         else if (a == "--dump-indices" && i + 1 < argc) dump_dir = argv[++i];
         else if (a == "--say" && i + 1 < argc) say = std::stoi(argv[++i]);
         else if (a == "--speaker" && i + 1 < argc) say_speaker = std::stoi(argv[++i]);
+        else if (a == "--voix" && i + 1 < argc) {
+            const std::string which = argv[++i];
+            if (which != "originales" && which != "ameliorees") {
+                std::fprintf(stderr, "--voix : originales ou ameliorees\n");
+                return 1;
+            }
+            original_voices = which == "originales";
+        }
         else if (a == "--viewer") viewer_only = true;
         else if (a == "--test") test_mode = true;
         else if ((a == "--lieu" || a == "--interroger") && i + 1 < argc) {
@@ -385,6 +405,10 @@ int main(int argc, char** argv) {
                 int part = 0, parts = 1;
                 std::sscanf(argv[i + 1], "%d/%d", &part, &parts);
                 parts = std::max(1, parts);
+                if (what == "--controle-sons") return check_sounds(pack_dir / "atari", part, parts) ? 1 : 0;
+                if (what == "--controle-transitions") return check_effects(pack_dir / "atari", part, parts) ? 1 : 0;
+                if (what == "--controle-voix") return check_voices(pack_dir / "atari", part, parts) ? 1 : 0;
+                if (what == "--controle-visages") return check_faces(pack_dir / "atari", part, parts) ? 1 : 0;
                 Game::reference = reference();
                 return (what == "--controle-trajets" ? check_travel(pack, pack_dir, part, parts)
                         : what == "--controle-temps" ? check_clock(pack, pack_dir, part, parts)
@@ -401,9 +425,12 @@ int main(int argc, char** argv) {
             Game game(pack, pack_dir, nullptr);
             if (!save_file.empty()) game.save_file = save_file;
             if (const char* acc = std::getenv("MAUPITI_ACCEL")) game.time_scale = std::max(1, std::atoi(acc));
+            if (const char* seed = std::getenv("MAUPITI_HASARD")) game.host().seed(static_cast<uint32_t>(std::atoi(seed)));
             test_start.apply(game, pack);
             if (!game.start()) throw std::runtime_error(game.error());
+            auto settle = [&] { for (int k = 0; k < 1000 && game.in_transition(); ++k) game.update(20); };   // fin des transitions
             for (int k = 0; k < 40; ++k) game.update(50);
+            settle();
             if (const char* money = std::getenv("MAUPITI_ARGENT")) {
                 GameState s = game.live();
                 s.money = static_cast<int16_t>(std::atoi(money));
@@ -454,10 +481,12 @@ int main(int argc, char** argv) {
                     for (int k = 0; k < 20; ++k) game.update(50);
                 }
             }
+            settle();
             game.render(scr);
             if (test_mode) {                                // les quatre onglets de la fenêtre de test
                 DebugPanel panel(pack);
                 panel.show_zones = true;
+                game.original_voice = original_voices;
                 if (test_start.person >= 0) panel.select_person(test_start.person);
                 Screen ps(DebugPanel::kWidth, DebugPanel::kHeight);
                 for (int t = 0; t < 4; ++t) {
@@ -498,7 +527,7 @@ int main(int argc, char** argv) {
             bool snd_on = false;
             if (snd.ok()) {
                 intro.start_music = [&snd, &snd_on]() { snd.title(); snd_on = true; };
-                intro.peek = [&snd](unsigned a) { return snd.mem32(a); };
+                intro.score_position = [&snd]() { return snd.score_position(); };
             }
             std::vector<int16_t> pcm(441);
             const char* env = std::getenv("MAUPITI_INTRO_MS");
@@ -545,7 +574,9 @@ int main(int argc, char** argv) {
             std::snprintf(name, sizeof name, "%04d.wav", say);
             // voix d'un personnage (--speaker C, défaut : le premier qui peut la dire), sinon ancienne voix, sinon secours
             bool ok = false;
-            if (say >= 1138 && say <= 1587 && fs::exists(voices_dir())) {
+            if (original_voices && say >= 1138 && say <= 1587) {
+                ok = play_original(audio, PhoneticScript(pack_dir / "atari"), say - 1138, kVoicePitch[static_cast<size_t>(std::clamp(say_speaker, 0, 8))]);
+            } else if (say >= 1138 && say <= 1587 && fs::exists(voices_dir())) {
                 static const char* names[9] = {"maguy", "sue", "anita", "bruce", "roy", "chris", "bob", "anton", "juste"};
                 int c = say_speaker;
                 if (c < 0) {
@@ -711,7 +742,6 @@ int main(int argc, char** argv) {
         // nouvelle partie — service 40, état de départ (GameState) — dessine le lieu de départ et l'interface,
         // fait un fondu (0x25D5) puis lance la musique du lieu). L'écran titre Atari précède.
         bool waiting_title = !viewer_only && !test_start.wanted();
-        Uint32 fade_start = 0;                     // 0 = pas de fondu en cours
         // générique Atari (src/intro.cpp) ; à défaut, image fixe du titre
         std::unique_ptr<Intro> intro;
         Uint32 intro_clock = 0;
@@ -725,7 +755,10 @@ int main(int argc, char** argv) {
                 music.title();                     // musique du titre, comme l'intro Atari
             } else {                               // le générique lance la musique après l'apparition de l'image
                 intro->start_music = [&music]() { music.title(); };
-                if (music.ok()) intro->peek = [&music](unsigned a) { return music.peek32(a); };
+                if (music.ok()) {
+                    intro->score_position = [&music]() { return music.score_position(); };
+                    intro->title_over = [&music]() { return !music.busy(0); };
+                }
             }
             intro_clock = SDL_GetTicks();
         }
@@ -734,39 +767,51 @@ int main(int argc, char** argv) {
         Uint32 game_clock = 0;
         bool fresh_game = false;                    // touche N sur l'écran titre : nouvelle partie
         // `prepare` règle la partie avant son démarrage (mode de test)
+        const PhoneticScript phonetics(pack_dir / "atari");      // voix de l'original
+        bool voice_found = false;                      // la réplique en cours a sa voix (sinon : son de secours)
         auto new_game = [&](const std::function<void(Game&)>& prepare = {}) {
             const bool stopped = game && game->clock_stopped;
             audio.stop();
+            music.freeze(false);
             game = std::make_unique<Game>(pack, pack_dir, &music);
+            game->original_voice = original_voices;
             game->load_save = !fresh_game;
             if (!save_file.empty()) game->save_file = save_file;
             game->clock_stopped = stopped;
+            game->host().seed(static_cast<uint32_t>(SDL_GetPerformanceCounter()));
             if (prepare) prepare(*game);
             // voix des personnages : le service 30 donne la hauteur de voix (w[2], signée) ; on prend le
             // locuteur possible de cette réplique qui a cette hauteur (table de maup.exe, ordre du menu)
             game->on_voice = [&](int k, const std::vector<uint16_t>& w) {
-                static const int kPitch[9] = {3, 3, 2, -1, 0, -2, -2, -1, -3};
                 const int pitch = w.size() > 2 ? static_cast<int16_t>(w[2]) : 99;
+                if (game->original_voice) {
+                    voice_found = false;
+                    play_original(audio, phonetics, k, w.size() > 2 ? pitch : 0);
+                    return;
+                }
                 const auto* sp = speakers_of(1138 + k);
                 fs::path f;
                 if (sp && !sp->empty()) {
                     int c = (*sp)[0];
                     for (int cand : *sp)
-                        if (cand >= 0 && cand < 9 && kPitch[cand] == pitch) { c = cand; break; }
+                        if (cand >= 0 && cand < 9 && kVoicePitch[static_cast<size_t>(cand)] == pitch) { c = cand; break; }
                     // personnage interrogé (service 26) : prioritaire s'il peut dire la réplique
                     for (int cand : *sp)
-                        if (cand == game->interlocutor_ && (pitch == 99 || kPitch[cand] == pitch)) c = cand;
+                        if (cand == game->interlocutor_ && (pitch == 99 || kVoicePitch[static_cast<size_t>(cand)] == pitch)) c = cand;
                     // en interrogatoire, c'est lui qui parle : s'il manque dans la table, jamais la voix d'un autre
-                    if (const auto& t = game->talk(); t.active && t.person >= 0 && t.person < 9 && kPitch[t.person] == pitch) c = t.person;
+                    if (const auto& t = game->talk(); t.active && t.person >= 0 && t.person < 9 && kVoicePitch[static_cast<size_t>(t.person)] == pitch) c = t.person;
                     std::string dir = std::to_string(c) + "_" + kNames[c];
                     for (auto& ch : dir) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
                     char name[16];
                     std::snprintf(name, sizeof name, "%03d.ogg", k);
                     f = voices_dir() / dir / name;
                 }
-                if (f.empty() || !audio.play(f)) audio.play(missing_voice());
+                voice_found = !f.empty() && audio.play(f);
+                if (!voice_found) audio.play(missing_voice());
             };
             game->voice_busy = [&]() { return audio.playing(); };
+            game->voice_shape = [&]() -> const VoiceShape* { return voice_found ? &audio.shape() : nullptr; };
+            game->voice_position = [&]() { return audio.position(); };
             if (!game->ok() || !game->start()) {
                 std::fprintf(stderr, "Partie impossible : %s\n", game->error().c_str());
                 game.reset();
@@ -778,7 +823,6 @@ int main(int argc, char** argv) {
             game_clock = SDL_GetTicks();
             waiting_title = false;
             intro.reset();
-            fade_start = SDL_GetTicks() | 1;
             spoken = v.text;                                       // texte d'interface : muet
             dirty = true;
         };
@@ -813,9 +857,14 @@ int main(int argc, char** argv) {
         };
         panel.restart = [&](const GameState& s, const std::vector<Game::Summon>& summons, int person) {
             new_game([&](Game& g) { g.save_file = kTestSave; g.from = s; g.summons = summons; g.interrogate = person; });
-            fade_start = 0;
+        };
+        panel.set_voices = [&](bool original) {
+            original_voices = original;
+            if (std::getenv("MAUPITI_DEBUG")) std::fprintf(stderr, "voix %s\n", original ? "originales" : "améliorées");
         };
         panel.say = [&](int text, int person) {
+            if (std::getenv("MAUPITI_DEBUG")) std::fprintf(stderr, "réplique %d, personnage %d, %s\n", text - 1137, person, original_voices ? "originale" : "améliorée");
+            if (original_voices) { play_original(audio, phonetics, text - 1138, kVoicePitch[static_cast<size_t>(person)]); return; }
             std::string dir = std::to_string(person) + "_" + kNames[person];
             for (auto& ch : dir) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
             char name[16];
@@ -1073,12 +1122,6 @@ int main(int argc, char** argv) {
             int dw = ww, dh = static_cast<int>(ww / ratio);
             if (dh > wh) { dh = wh; dw = static_cast<int>(wh * ratio); }
             dst = SDL_Rect{(ww - dw) / 2, (wh - dh) / 2, dw, dh};
-            if (fade_start) {                       // fondu d'ouverture (1 s)
-                const Uint32 t = SDL_GetTicks() - fade_start;
-                const Uint8 k = t >= 1000 ? 255 : static_cast<Uint8>(t * 255 / 1000);
-                SDL_SetTextureColorMod(big, k, k, k);
-                if (t >= 1000) fade_start = 0;
-            }
             SDL_RenderCopy(ren, big, nullptr, &dst);
             SDL_RenderPresent(ren);
             if (panel_open) {

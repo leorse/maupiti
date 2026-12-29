@@ -164,7 +164,7 @@ logic::Task<Game::Tail> Game::tail(int person) {
         }
     }
     hide_marks();
-    call_service(51, {0, 5});
+    co_await pause(5);
     if (result == Tail::Over || ds8(kEnd)) leave_map();
     set_ticks(time);
     co_return result;

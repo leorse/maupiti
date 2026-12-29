@@ -99,21 +99,26 @@ peuvent la dire (« Maguy (1/3) »). Fichiers `.ogg` (OGG Vorbis, décodés par 
 (interface, narrateur, documents) restent muets. **B** bascule vers les variantes de test (POC).
 `maupiti --say 1139 [--speaker 0]` joue une réplique et quitte.
 
+**Voix d'origine** : `--voix originales` (ou `ameliorees`, par défaut) choisit entre la synthèse vocale de l'Atari et les voix
+enregistrées, aussi avec `--say`. En cours de partie : F9, bouton « voix originales / voix améliorées » ; le choix vaut dès la
+réplique suivante, et pour l'onglet RÉPLIQUES.
+
 ## Démarrage
 
 Sans option, le moteur s'ouvre sur l'écran titre Atari ; un clic ou une touche lance une **nouvelle
 partie** comme l'original : état de départ de l'archive Atari 23, cabine du Brisban, panneau (lampe
-« Vous êtes SEUL », forme, horloge à 10 h, AM 31.01), texte « Ça sent le roussi... », fondu d'ouverture.
+« Vous êtes SEUL », forme, horloge à 10 h, AM 31.01), texte « Ça sent le roussi... », ouverture de l'écran comme sur Atari.
 `--viewer` garde la visionneuse seule ; `--screenshot title|start F.bmp` capture ces écrans.
 La musique (Atari) viendra avec l'étape 7.
 
 ## Musique et bruitages Atari, juke-box
 
-Le moteur joue la musique et les bruitages de la version Atari ST **en exécutant le pilote son d'origine**
-(archive 2, code 68000) avec l'émulateur Musashi (`third_party/musashi`, licence MIT) : 4 timers du MFP,
-VBL à 50 Hz, sortie par les volumes de la puce YM (`src/atari_sound.cpp`, docs/architecture.md §12).
+Le moteur joue la musique et les bruitages de la version Atari ST avec le pilote son du jeu **réécrit en C++**
+(`src/sound_driver.cpp` : partition, instruments, voix ; `src/atari_sound.cpp` : demandes du jeu et rendu ;
+docs/architecture.md §12). Le programme d'origine n'est plus exécuté, sauf par les contrôles `--controle-sons P/N`, `--controle-visages P/N`, `--controle-voix P/N` et `--controle-transitions P/N`, où il
+sert de référence (`src/atari_reference.cpp`, émulateur Musashi dans `third_party/musashi`, licence MIT).
 Aucune conversion préalable : les archives Atari utiles (`data/atari/arcNN/`, `data/atari/map.bin`, extraites
-au premier lancement) suffisent ; le rendu coûte environ 1/150 du temps réel.
+au premier lancement) suffisent ; le rendu coûte moins de 1/1000 du temps réel.
 
 * Écran titre : musique du titre ; nouvelle partie : musique du lieu (table du jeu, archive 0 en `$BAF0`).
 * Navigateur de médias, une page par touche :
@@ -133,13 +138,13 @@ au premier lancement) suffisent ; le rendu coûte environ 1/150 du temps réel.
 ## Partie
 
 Après l'écran titre, un clic lance la partie (reprend la sauvegarde `sauvegardes/partie.mau` s'il y en a une ;
-touche N : nouvelle partie ; `--partie FICHIER` : autre sauvegarde ; le mode de test écrit dans `sauvegardes/essai.mau`) : la logique est en C++, sans émulation
-(seul le pilote de son Atari en utilise encore une). L'écran est tenu par les services réécrits (`src/game.cpp`), avec les décors,
+touche N : nouvelle partie ; `--partie FICHIER` : autre sauvegarde ; le mode de test écrit dans `sauvegardes/essai.mau`) : la logique est en C++, sans émulation. L'écran est tenu par les services réécrits (`src/game.cpp`), avec les décors,
 la musique et les voix Atari / générées. Souris transmise à la logique (menus en haut, ouverts au survol : Dép,
 Invent, Action, Self, Fic). F2-F8 restent disponibles (juke-box et médias).
 Contrôles : `--screenshot partie f.bmp` (avec `MAUPITI_CLICKS="x,y;…"`, x négatif pour attendre, et `MAUPITI_ZONES="n;…"`
 pour des changements de décor déjà faits), `--logique N trace.txt`, `--controle-trajets P/N`, `--controle-actions P/N` et
 `--controle-actions-ciblees P/N`, `--controle-temps P/N`, `--controle-filatures P/N`,
-`--controle-interrogatoires P/N`, `--controle-fins P/N`, `--controle-menus P/N`, `--controle-lieux P/N` (partie P sur N : réécriture et logique d'origine jouées côte à côte, docs/architecture.md § 17 ; pour le développement : il faut
+`--controle-interrogatoires P/N`, `--controle-fins P/N`, `--controle-menus P/N`, `--controle-lieux P/N`, `--controle-sons P/N`, `--controle-visages P/N`, `--controle-transitions P/N`, `--controle-voix P/N` (partie P sur N : réécriture et logique d'origine jouées côte à côte, docs/architecture.md § 17 ; pour le développement : il faut
 `MAUPITI1.EXE` de la version PC dans `originals/`, exécuté par le 8086 de `src/logic`),
+`MAUPITI_HASARD=n` (tirages au sort d'une capture : change par exemple les transitions choisies),
 `MAUPITI_DEBUG=1` (services non écrits et leurs paramètres).

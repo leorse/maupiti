@@ -291,8 +291,31 @@ restitution, on remplace donc chaque triplet écrit par l'indice de son entrée 
 sans modèle de la puce.
 
 **Oracle** : `tools/emu/atari_sound.py` exécute le pilote d'origine (unicorn, 68000) avec un MFP et une
-VBL simulés et rend les volumes YM en WAV (`out/atari/son/`). Deux points indispensables pour un rendu sans trous : (1) le tic (`$168`) doit pouvoir être interrompu par les timers — pour démarrer des voix en phase, il attend en boucle (`$177C`) que l'échantillon d'une voix en cours avance ; (2) les gestionnaires `$31F0` et `$3214` écrivent la nouvelle fréquence dans l'instruction suivante (`ori.b #n,$FA1D` en `$320C`, `$3230`) avant de l'exécuter : un émulateur à traduction de code doit l'exécuter avec la valeur écrite. Rendu : environ le temps réel par morceau (`tout` : en parallèle). Le moteur fera de même avec Musashi
-(`engine/third_party/musashi`, licence MIT) sur le pilote extrait des disquettes.
+VBL simulés et rend les volumes YM en WAV (`out/atari/son/`). Deux points indispensables pour un rendu sans trous : (1) le tic (`$168`) doit pouvoir être interrompu par les timers — pour démarrer des voix en phase, il attend en boucle (`$177C`) que l'échantillon d'une voix en cours avance ; (2) les gestionnaires `$31F0` et `$3214` écrivent la nouvelle fréquence dans l'instruction suivante (`ori.b #n,$FA1D` en `$320C`, `$3230`) avant de l'exécuter : un émulateur à traduction de code doit l'exécuter avec la valeur écrite. Rendu : environ le temps réel par morceau (`tout` : en parallèle).
+
+**Réécriture en C++ (2026-12-29)** : `engine/src/sound_driver.*` reprend le pilote routine par routine (adresses en
+commentaire) ; `engine/src/atari_sound.*` reçoit les demandes du jeu et rend le son. Les données gardent leurs adresses
+Atari ; de l'archive 2 ne servent que les tables. Fonctionnement :
+
+* **Tic** (50 Hz) : fin des voix, événements des pistes (note, arrêt, programme, hauteur), attribution des 4 voix (une
+  note prend la voix libre ou la plus ancienne ; les ambiances sont prioritaires), enveloppe de hauteur, vibrato, glissé.
+* **Meneuse** : la voix la plus rapide écrit seule la somme des quatre ; les autres déposent leur octet. Celles
+  qui jouent à 9600 Hz (hauteur d'origine des sons) démarrent en phase avec une voix déjà lancée.
+* **Budget** (`$36EC`) : si la charge estimée du 68000 dépasse la limite, la voix la plus rapide descend d'une octave en
+  lisant un octet sur deux ; si cela ne suffit pas, tout s'arrête. Conservé, car cela s'entend.
+* **Banque compressée** (`CO`, `$958`) : notes, durées et réglages rangés séparément, en quartets.
+* **Non repris** : arpèges, accords, molette ; aucun des 140 instruments du jeu ne s'en sert.
+* **Différences voulues** : le décodage des sons est immédiat (0,1 à 1 s sur le 68000) ; pas de saut de niveau au
+  départ ; le nombre de pistes d'ambiance ne peut plus déborder (dans l'original, `$138` avec 7 pendant que la piste
+  suivante joue fausse le compte `$379F`, et le pilote lit de la mémoire quelconque comme une piste) ; l'affichage des
+  touches du piano par le pilote (`$178`, `$16C`) n'est pas fait.
+
+**Contrôle** : `--controle-sons P/N` exécute le programme d'origine (Musashi) et compare : la mémoire après chaque
+chargement ; l'état complet après chaque tic, à partir du même état ; la position de lecture de chaque voix d'un tic au
+suivant ; le volume entendu en jeu libre. Série complète du 2026-12-29 (N = 50) : 313 programmes (titre, toutes les
+séquences des banques 0 à 41, banques 14 à 75 par `$148` et `$144`, 20 lieux avec ambiances et bruitages mêlés) et 146
+sons ; 264 085 tics, 0 écart ; lecture : 1,9 octet d'écart moyen ; ressemblance des volumes : 0,992 en moyenne, 0,939 au
+pire. `MAUPITI_DEBUG=1` détaille les écarts.
 
 ## 13. Lieux Atari : ambiance sonore (entrée 2) et animations (entrée 3) (2026-11-22)
 
@@ -412,13 +435,13 @@ désassemblage : `out/re/maup_services.asm`.
 | 36 | sauvegarde / restauration d'un rectangle, 4 bits par pixel (x arrondis à 16), sens `w12` |
 | 39 | trait (couleur, y1, x1, y2, x2) |
 | 11, 35 | reprendre / sauvegarder l'état (taille `w0`, adresse `w2:w3`, 2459 octets) : fichier `sauvegardes/partie.mau` (au lieu des disquettes `SAUVEMAU.00x`) |
-| 18 | transition d'écran (7 modes, `07AB:0008`) ; applique la palette courante de la logique (16 mots ST à `w12:w13`) ; effet non reproduit (immédiat) |
+| 18 | transition d'écran (7 modes, `07AB:0008`) ; applique la palette courante de la logique (16 mots ST à `w12:w13`) ; effets Atari `$D424`, voir « Transitions d'écran » au § 17 |
 | 26 | écran d'interrogatoire (ressource 0x22) : bloc 0 = fond, bloc 3 × personnage + 1 = buste (décalage 0x1C, -1), + 3 = morceau ; personnage `w8` ; le moteur dessine **l'archive Atari 15** (même structure) |
 | 30 | (suite) la voix d'origine est **bloquante** : la logique attend la fin de la réplique (texte affiché), au moins 60 ms par caractère |
 | 42 | palette selon l'heure (`02DB:1A13`), w4 = lieu + 1, w6 = demi-heures depuis le 31.01 à 0 h. **Moteur : règle Atari** (`$D14A` → `$D232`), par pas de 5 minutes (minutes : `[0x16A]`) : palette C (celle de l'image, `$D3C4`) le jour, A (`$D3E4`) au crépuscule, B (`$D404`) la nuit ; mélanges `(p1 × (8 − k) + p2 × k) / 8` par composante. Extérieurs : nuit avant 5 h, B→A 5 h-6 h 20, A→C 6 h 20-7 h 35, jour jusqu'à 19 h 05, C→A jusqu'à 19 h 45, A→B jusqu'à 22 h 10. Intérieurs (`$D210`[lieu] ≠ 0, à partir de 7 h 35) : jour jusqu'à 21 h, C→A jusqu'à 22 h 20, A→B jusqu'à 22 h 55. (`maup.exe` : 8-18 h A, 6-8 h et 18-20 h B, nuit C — faux pour l'Atari) |
 | 27 | carte de l'île (filature, `0159:0FF3`) : ressource 0x23 chargée à `w2:w3`, bloc 0 = carte (sa palette va dans les trois palettes A, B, C), bloc `w4`+1 = portrait de la personne suivie au décalage (-82, -26) ; rend DX:AX = 0x00C4:0x000B. Équivalent Atari : archive 14 (entrée 0 = carte, mêmes rangs) |
 | 17 | marqueurs de la carte (`02DB:0B16`) : formes 7 et 8 du curseur (planche, (128,36) et (176,36), 16×12), dessinées à l'écran ; marqueur `w10` (0/1), `w8` ≠ 0 : l'effacer ; cible (x `w2`, y `w0`), départ (x `w6`, y `w4`) ou, si `w4` = -1, l'ancienne cible ; quand les deux ont une cible, ils s'y déplacent d'un point par pas (`[0x63D]` = 1) et la logique attend |
-| 41 | changement d'heure (`02DB:18AF`) : palette A, B ou C de l'écran courant selon (`w2` / 2) mod 24, avec fondu ; `maup.exe` garde les trois palettes en `0x79E`/`0x7BE`/`0x7DE` (remplies par le décor, ou par la carte) ; moteur : même règle Atari que le service 42 |
+| 41 | changement d'heure (`02DB:18AF`) : palette A, B ou C de l'écran courant selon (`w2` / 2) mod 24, avec fondu ; `maup.exe` garde les trois palettes en `0x79E`/`0x7BE`/`0x7DE` (remplies par le décor, ou par la carte) ; moteur : même règle Atari que le service 42 ; la palette obtenue est aussi rendue à la logique (Atari `$D19C`), qui la donne à la transition suivante |
 | 29 | recopie d'un rectangle de l'écran de travail à l'écran (y2, x2, y1, x1 ; `[0xDC]:[0xDE]` = mémoire vidéo) |
 | 34 | recoloriage d'un rectangle (x1 `w4`, y1 `w6`, x2 `w8`, y2 `w10`) par une table de 16 octets (`w12:w13`) ; maup.exe l'encadre d'une inversion des 4 bits (ordre VGA), nos indices Atari prennent la table telle quelle. Avant l'interrogatoire : le décor passe en gris et se voit à travers le fond (archive 15, non opaque) |
 | 8 | point 2×2 (couleur `w0`, y `w2`, x `w4`) |
@@ -431,7 +454,7 @@ désassemblage : `out/re/maup_services.asm`.
 | jingle / fouille | joués par-dessus l'ambiance (appels du pilote sans remise à zéro) et arrêtés comme l'Atari par `$17E` (canaux 0 et 2) : au retour au décor (service 24) et au 2e effacement du cadran (fin de fouille) |
 | 13 (fouille) | une fouille fructueuse efface le cadran (service 13 sur 0x108,0x6C-0x13C,0xC3) ; à ce moment la version Atari (programme principal `$22F32`) joue au hasard le bruitage 67 ou 68 par `$144` (canal 1 ; 9 s / 21 s). La logique PC n'appelle aucun service son à cet endroit : c'est `engine/src/search.cpp` qui le joue depuis la réécriture des actions |
 | 50 | élément animé du décor (Atari `$10EF0` : porte secrète, grille, couvercle…), voir § 17 |
-| 43, 44, 49, 51 | 51 : attendre n trames, 49 : rien ; 43 et 44 : son PC, non écrits. Les bouchons PC `0x10C3E` et `0x10EA4` correspondent aux appels Atari `$148` (son de la banque du lieu) et `$144` (bruitage). Programme principal Atari (archive 6, entrée 1 chargée en `$23BF4`) : talons `movea.l $B7xx,a0 ; jmp (a0)` vers la table de la bibliothèque (`$B730` → `$144`, `$B758` → `$148`, `$B734` → `$17E` arrêt, `$B74C` hasard) |
+| 43, 44, 49, 51 | 51 : attendre n trames, 49 : attendre la fin du bruitage (Atari `$B8D4`), voir « Pauses » au § 17 ; 43 et 44 : son PC, non écrits. Les bouchons PC `0x10C3E` et `0x10EA4` correspondent aux appels Atari `$148` (son de la banque du lieu) et `$144` (bruitage). Programme principal Atari (archive 6, entrée 1 chargée en `$23BF4`) : talons `movea.l $B7xx,a0 ; jmp (a0)` vers la table de la bibliothèque (`$B730` → `$144`, `$B758` → `$148`, `$B734` → `$17E` arrêt, `$B74C` hasard) |
 
 **Écran de travail et écran affiché** : maup.exe dessine dans un écran de travail (`[0x494]`) et n'en recopie à l'écran que des rectangles : service 18 (modes 2 et 3 : tout l'écran avec effet ; 4 et 5 : rectangle, x arrondis à 16 ; 0, 1, 6 : fondus de palette seuls), 29, et les services 8, 13, 14 (zone de l'horloge), 36, 39 appelés sans tampon ; les menus (service 2) sont dessinés aussi directement à l'écran. Le moteur garde les deux écrans : les états intermédiaires (horloge dessinée 15 points plus haut pendant la filature) ne se voient pas.
 
@@ -479,7 +502,7 @@ celle de la boucle `$DFB0`, 206 cycles par ligne et par groupe de 16 points (ple
 texte < 0,1 s).
 
 Moteur : `src/intro.cpp` lit tout dans les données Atari (script, textes, alphabet, motifs, images) et
-l'exécute en temps réel, calé sur la mémoire du pilote son émulé (`AtariSound::mem32`) ; `--screenshot intro
+l'exécute en temps réel, calé sur l'avancée de la musique (`AtariSound::score_position`) ; `--screenshot intro
 f.bmp` avec `MAUPITI_INTRO_MS="t1;t2;…"` capture des instants (pilote hors ligne ; `MAUPITI_DEBUG` trace
 l'instant de chaque commande). Script terminé ≈ 50 s ; les attentes de la commande 16 (boucles de calcul,
 musique en cours) restent à vérifier.
@@ -555,7 +578,47 @@ musique en cours) restent à vérifier.
   feuilles imprimées par un mauvais air, avec un motif.
   Un texte lu peut valoir un indice (bloc 0x1D4) ; il partage ses marques « déjà compté » avec les répliques (0x1D0).
 * **Œil au beurre noir** : archive 15, entrée 3 × personnage + 3 (Atari `$1226E`, places `$11F9E`), à l'abord (service 26) et au coup
-  reçu (service 19). **Manque** : la bouche qui bouge quand un personnage parle (entrée 3 × personnage + 2, huit images, `$120C2`).
+  reçu (service 19).
+* **Visage qui parle** (`engine/src/face.cpp`) : `$120C2` découpe le visage au repos (32 × 42 points en `$11F9E`), le recopie neuf
+  fois et dessine par-dessus l'entrée 3 × personnage + 2, puis la marque des coups : 3 expressions × 3 ouvertures de la bouche.
+  La réplique (`$BEA4`) transforme les phonèmes (archive 17) en sons élémentaires (`$BF7C`, `$C688` à `$CD2D`), joués depuis l'archive 16.
+  Chaque son, sauf les liaisons, fixe l'ouverture (tables `$CD4E` et `$CD64`) ; un silence ferme la bouche. L'expression suit l'une
+  des quatre suites de `$D0DE` (expression, nombre de sons), tirée au sort à chaque réplique. Rien ne bouge hors des répliques.
+  Une note « récitée » n'anime pas le visage (l'original dessine alors hors de l'écran).
+  **Écart choisi** : l'original dit la réplique par synthèse ; ici les images sont réparties sur la voix enregistrée, en
+  proportion du son déjà entendu, et la bouche se ferme quand elle se tait (`VoiceShape`, `LipSync`). Sans enregistrement : rythme de l'original.
+  **Contrôle** : `--controle-visages P/N` exécute `$120C2` et `$BEA4` (Musashi) : images point par point (9 personnages, avec et
+  sans coups), sons élémentaires et suite des images des 450 répliques avec les 4 suites ; aucun écart, instants à 2 ms près.
+* **Voix d'origine** (`PhoneticScript::read`, `SynthVoice`) : la boucle `$C066` lit les sons élémentaires dans l'archive 16 (places en
+  tête, échantillons à partir de `$508`) : deux valeurs de 4 bits par octet, chacune choisissant un écart de `$C2A0` ajouté au
+  niveau, qui repart de 128 à chaque son. Octet `$61` : volume (`$C07E` : 1, 1/2, 3/4, 5/4, 3/2) ; `$66` : hauteur. Le niveau (0 à
+  255) devient trois volumes de la puce sonore (`$C2C0`, `$C3C0`, `$C4C0`). La hauteur est la vitesse de lecture : 328 + 10 × attente
+  cycles par échantillon, attente = 18 - 2 × hauteur du personnage (environ 16 kHz pour une hauteur nulle).
+  L'original coupe les interruptions (`$C026`) : musique et compteur du jeu s'arrêtent pendant la réplique, et le jeu reprend dès
+  qu'elle est finie. Le moteur fait de même avec ces voix (`Game::original_voice`), pas avec les voix enregistrées.
+  **Contrôle** : `--controle-voix P/N` exécute `$BEA4` (Musashi) pour les 450 répliques : 18,3 millions de niveaux, aucun écart,
+  instants à 3 ms près.
+* **Transitions d'écran** (`engine/src/screen_effect.cpp`) : `$D424` (enveloppe `$194A4`), sept modes : 0 fondu depuis le noir,
+  1 fondu au noir (24 crans, une composante de couleur à la fois), 2 cadre qui s'ouvre sur l'écran noir, 3 cadre qui se ferme et
+  noircit, 4 trame + couleurs, 5 trame seule, 6 couleurs seules. Trames : effet -1 = une des six de `$E08E` au hasard en 16 passages,
+  -2 = les mêmes en 8 passages (deux lignes de masques réunies). En mode 4, les 24 crans de couleur sont répartis entre les passages.
+  Durées (68000) : plein écran 1,7 s en trame fine, 0,9 s en trame large ; cadre 1 s à l'ouverture, 0,74 s à la fermeture ; fondu 0,37 s.
+  À l'ouverture d'un interrogatoire, d'un document ou de la carte, et au retour, l'original tire au sort entre les cadres et les fondus.
+  **Moteur** : la logique dessine d'avance l'écran suivant ; les effets attendent dans une file que `Game::update` joue avant de lui
+  rendre la main. La logique attend, mais le compteur du jeu avance (comme sur Atari, où l'interruption d'écran le tient) ; le curseur est celui du moment de l'appel, et les sons demandés après
+  un effet partent après lui. `Game::transitions = false` les rend immédiates (contrôle des trajets, qui joue en temps réel).
+  **Contrôle** : `--controle-transitions P/N` exécute `$D424` (Musashi) sur 197 effets : points et durée de chaque étape, couleurs à
+  chaque étape (modes 0 à 3) ou à chaque passage (4 et 5) ; aucun écart, instants à 2 ms près.
+* **Pauses** : `$105D6` attend n trames de 20 ms (compteur `$105F4`, interruption d'écran). Onze appels dans le programme Atari, dont dix
+  repris par `Game::pause` : 11 trames avant de toucher un objet (`$1FE68`) et avant le menu d'une personne (`$295B4`), 15 avant de
+  choisir un endroit à l'écran (`$247B2`), 10 quand la herse retombe (`$22B44`), 5 à la fin d'une filature (`$286EC`, `$2875A`), 250 à
+  l'ouverture de la grille et avant le questionnaire (`$220E8`, `$1EF3A`), 250 pour lire une réplique quand la voix est coupée
+  (`$1AF14`), 110 dans la cabine après un bruit entendu (`$1DA9A`). La version PC attend 10 trames au lieu de 11.
+  Un bruit entendu (16 h 30, 4 h 30, 7 h…) bloque aussi le jeu jusqu'à la fin du son (`$B8D4` → `Game::wait_tune`), environ 5 s.
+  Le décor bouge pendant les pauses ; un clic fait pendant une pause est lu après.
+  **Écart choisi** : `$189BA` ramène le curseur en haut de l'écran point par point (onzième appel, 1 trame, `$18AC0`) ; ici la souris est
+  celle du joueur, on ne la déplace pas. La longue boucle vide de `$20876` n'est appelée par personne.
+* **Compteur du jeu** : +2 toutes les 101 trames à 50 Hz (`$10646`, `$10854`), soit 2,02 s ; 60 valent cinq minutes de jeu.
 * **Contrôle des lieux** : `--controle-lieux P/N` ouvre chaque document page par page, montre et lit les 202 objets, et entre
   dans chaque lieu dans douze états tirés au sort. Tous les contrôles comparent aussi les tables tenues hors des variables :
   noms du sac et de la main, reflets et leurs places, bornes de la souris. (Pour une place vide, l'original lit un nom avant la table

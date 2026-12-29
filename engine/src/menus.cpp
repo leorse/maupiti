@@ -124,8 +124,8 @@ logic::Task<> Game::main_menu() {
     do {
         if (menu != kYourself && menu != kFile) {
             resume_time();
-            clock({.hourly = true, .full_dial = true, .shown = true, .energy = true, .energy_shown = true,
-                            .extras = true, .noises = true});
+            co_await clock_and_noises({.hourly = true, .full_dial = true, .shown = true, .energy = true, .energy_shown = true,
+                                       .extras = true});
         }
         if (ds8(kEnd)) break;
         if (interrogate >= 0 && host_.idle()) {     // mode de test : un clic sur le nom de la personne

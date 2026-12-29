@@ -29,11 +29,11 @@ constexpr int kFirstJarPlace = 0xFA;                // objets 0xFB à 0xFD : le 
 // --- outils ---
 
 void Game::bank_sound(int n) {
-    if (music_) music_->call(0x148, static_cast<unsigned>(n));
+    sound([n](AtariMusic& m) { m.call(0x148, static_cast<unsigned>(n)); });
 }
 
 void Game::effect_sound(int n) {
-    if (music_) music_->call(0x144, static_cast<unsigned>(n));
+    sound([n](AtariMusic& m) { m.call(0x144, static_cast<unsigned>(n)); });
 }
 
 void Game::begin_action(bool redraw_line) {
@@ -44,9 +44,9 @@ void Game::begin_action(bool redraw_line) {
     call_service(37, {});
 }
 
-void Game::clock_half_hour() {
+logic::Task<> Game::clock_half_hour() {
     set_ds16(0x168, ds16(0x168) + 1);
-    clock(kWholeClock);
+    co_await clock_and_noises(kWholeClock);
 }
 
 // Redessine le lieu après une image plein écran ; la plupart restent alors sans musique
@@ -573,7 +573,7 @@ logic::Task<> Game::wait_action() {
     show_action();
     set_ds16(0x168, ds16(0x168) + 1);
     change_energy(-1, true);
-    clock(kWholeClock);
+    co_await clock_and_noises(kWholeClock);
     if (!ds8(kEnd)) message(kDone);
     call_service(37, {});
     co_return;
@@ -588,8 +588,8 @@ logic::Task<> Game::sleep() {
         clear_text();
         show_action();
         change_energy(6, false);
-        clock_half_hour();
-        clock_half_hour();
+        co_await clock_half_hour();
+        co_await clock_half_hour();
         if (!ds8(kEnd)) message(kDone);
     }
     call_service(37, {});
@@ -614,8 +614,8 @@ logic::Task<> Game::eat() {
         const bool breakfast = hour == 9;           // une demi-heure ; une heure pour les autres repas
         set_ds16(0x168, ds16(0x168) + 1);
         change_energy(breakfast ? 7 : 14, false);
-        clock(kWholeClock);
-        if (!breakfast) clock_half_hour();
+        co_await clock_and_noises(kWholeClock);
+        if (!breakfast) co_await clock_half_hour();
         if (!ds8(kEnd)) message(kDone);
         call_service(37, {});
     }

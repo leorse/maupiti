@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <deque>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -11,10 +12,12 @@
 #include <string>
 #include <vector>
 
+#include "face.hpp"
 #include "logic/bridge.hpp"
 #include "logic/host.hpp"
 #include "pack.hpp"
 #include "screen.hpp"
+#include "screen_effect.hpp"
 #include "state.hpp"
 
 namespace maupiti {
@@ -45,13 +48,16 @@ public:
     // voix : réplique k (texte 1138 + k) avec les paramètres du service 30 (hauteur…)
     std::function<void(int, const std::vector<uint16_t>&)> on_voice;
     std::function<bool()> voice_busy;               // vrai tant que la réplique est jouée
+    std::function<const VoiceShape*()> voice_shape; // sons et silences de cette réplique (nullptr : pas de voix enregistrée)
+    std::function<double()> voice_position;         // millisecondes déjà entendues
     // sauvegarde (services 35 et 11) : fichier ; load_save = reprendre la partie sauvegardée au démarrage
     std::filesystem::path save_file = "sauvegardes/partie.mau";
     bool load_save = true;
     // trace des services non encore écrits (diagnostic)
     std::map<int, int> unknown_services;
     logic::Host& host() { return host_; }           // diagnostic
-    bool blocked() const { return markers_moving_ || speaking_; }
+    bool blocked() const { return markers_moving_ || speaking_ || in_transition(); }
+    bool in_transition() const { return !effects_.empty(); }
     int time_scale = 1;                             // tests : accélération de l'horloge du jeu
 
     // --- mode de test (debug.cpp) ---
@@ -62,6 +68,8 @@ public:
     bool clock_stopped = false;                     // le temps ne s'écoule plus
     bool original_logic = false;                    // contrôles : la logique d'origine joue (avant start())
     static inline std::filesystem::path reference;  // contrôles : MAUPITI1.EXE de la version PC
+    bool transitions = true;                        // faux : écrans montrés d'un coup (contrôles)
+    bool original_voice = false;                    // voix de synthèse de l'Atari (on_voice la joue), sinon enregistrée
     bool quick_speech = false;                      // contrôles : n'attend pas la fin des répliques
     bool moving_sprites = true;                     // sprites mobiles du décor (sans effet sur la partie)
     GameState live();                               // état courant de la partie
@@ -114,6 +122,9 @@ private:
     void show_item_on_paper(int object, bool page);
     void draw_portrait(int person);
     void draw_bruise(bool shown);
+    void prepare_face(bool beaten);
+    void start_lips(int reply, int pitch);
+    void show_face(int picture);
     void draw_map(int person);
     // --- lecture des objets (documents.cpp) ---
     logic::Task<bool> read_object(int object, bool on_paper);
@@ -127,13 +138,13 @@ private:
     logic::Task<> travel(int exit);                 // ligne 0-5 du menu « Aller »
     enum class Pick { Zone, Background, Lens };     // fond seul (« lire », « se cacher »), loupe (« regarder »)
     logic::Task<bool> pick_zone(Pick what = Pick::Zone);
-    void leave_room(GameState& s, int to);
+    logic::Task<> leave_room(GameState& s, int to);
     void end_with(int kind, int text);
     void set_cursor(int shape, int speed);
     int person_room(int half_hour, int person) const;             // avec les convocations du mode de test
     // --- actions et objets (actions.cpp) ---
     void begin_action(bool redraw_line = true);
-    void clock_half_hour();
+    logic::Task<> clock_half_hour();
     logic::Task<bool> refuse(LogicTables::Refusal action, int zone);
     void redraw_room(bool ground);
     void load_image(int resource, int image);
@@ -187,9 +198,10 @@ private:
         bool noises = false, again = false;         // bruits de la demi-heure ; again : même déjà entendus
     };
     static constexpr Clock kWholeClock{true, true, true, true, true, true, true, true, true};
-    void clock(Clock c);
+    bool clock(Clock c);              // vrai : des bruits sont peut-être à entendre (hear_noises)
+    logic::Task<> clock_and_noises(Clock c);
     void half_hour_events(const Clock& c);
-    void hear_noises();
+    logic::Task<> hear_noises();
     void change_energy(int gain, bool drawn, bool shown = false);
     void show_present(bool shown);
     void show_dial(bool full, bool shown);
@@ -237,7 +249,7 @@ private:
                                    const Line& heading, int heading_width, int since, bool with_cursor);
     std::vector<Line> hour_lines(std::vector<Line>& days) const;
     logic::Task<int> exchange(Exchange& e, int outcome);
-    logic::Task<> speak(int reply, int person);
+    logic::Task<> speak(int reply, int person, bool on_screen = true);
     int apply_rule(const Exchange& e, Means means, const Statement& against, int pressure);
     int known_answer(int question, int key, int usual);
     void add_pressure(int n);
@@ -280,7 +292,7 @@ private:
     void end_screen(int text);
     void draw_border();
     void clear_menu_bar();
-    logic::Task<> pause(int frames);
+    logic::Task<> pause(int frames);                // Atari $105D6 : n trames de 20 ms ; le décor continue de bouger
     logic::Task<> wait_tune();
     // étourdissement : l'image et son double qui tourne autour d'elle
     struct Swoon {
@@ -385,6 +397,24 @@ private:
     // ou services 8, 13, 14, 36, 39 appelés sans tampon) ; les états intermédiaires ne se voient pas
     std::array<uint8_t, kScreenW * kScreenH> screen_{};
     void flip(int x1, int y1, int x2, int y2);
+    // Transitions d'écran : la logique dessine d'avance l'écran suivant (screen_) ; les effets sont joués l'un après
+    // l'autre pendant qu'elle attend, et les sons demandés après un effet partent à leur tour
+    struct Pending {
+        std::optional<ScreenEffect> effect;
+        std::function<void()> action;
+        bool cursor = false;
+        std::array<bool, 2> markers{};              // ce qui se voyait par-dessus l'écran
+    };
+    std::deque<Pending> effects_;
+    double effect_ms_ = 0;
+    EffectPatterns patterns_;
+    Palette lit_{};                                 // couleurs de l'écran après les effets en attente ; pal_ : celles que veut la logique
+    bool closed_ = false;                           // écran noirci par le cadre qui se ferme
+    void screen_transition(int mode, int effect, ScreenEffect::Box box);
+    bool effect_step(uint32_t elapsed_ms);          // vrai tant qu'un effet est en cours
+    void after_effects(std::function<void()> action);
+    void sound(std::function<void(AtariMusic&)> play);
+    const ScreenEffect::Pixels& displayed() const { return effects_.empty() ? screen_ : effects_.front().effect->pixels(); }
     std::array<uint8_t, kScreenW * 64> skin_{};     // planche des tuiles de menus (64 premières lignes, service 23)
     uint32_t ticks_ = 0;                            // compteur d'interruptions (choix des tuiles de bord)
     int text_width(int id, int height) const;
@@ -473,7 +503,13 @@ private:
     bool jingle_on_ = false;                        // jingle (lettre…) en cours : coupé au retour au décor
     void stop_effects();                            // Atari $17E : arrête les bruitages, garde l'ambiance
     uint32_t rng_ = 12345;
-    bool speaking_ = false;
+    bool speaking_ = false, frozen_ = false;        // frozen_ : réplique d'origine, la musique et le compteur sont arrêtés
+    // visage de celui qui parle (Atari $120C2, $BEA4)
+    FacePictures face_;
+    std::optional<PhoneticScript> script_;          // lu à la première réplique
+    LipSync lips_;
+    int expressions_ = -1;                          // suite d'expressions de la réplique qui vient ; -1 : le visage ne bouge pas
+    int face_shown_ = 0;
     uint64_t clock_ms_ = 0, speak_start_ = 0, speak_min_ = 1500;
     int last_res_ = -1;                             // dernière ressource chargée
     uint32_t pal_mem_ = 0;                          // palette courante de la logique (adresse, service 42)

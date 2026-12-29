@@ -1,5 +1,5 @@
 // Musique Atari dans le moteur (sortie audio continue) et juke-box : écoute de toutes les musiques et de
-// tous les bruitages, avec le pilote son d'origine (src/atari_sound.hpp).
+// tous les bruitages, avec le pilote son de l'Atari (src/atari_sound.hpp).
 #pragma once
 
 #include <SDL.h>
@@ -34,7 +34,7 @@ public:
     void music(int bank);
     void effect(int bank, unsigned call = 0x148, int duration = -1);
     void room(int bank, int room_archive);       // décor : banque de sons et ambiance du lieu
-    void call(unsigned vector, unsigned d0, unsigned poke_addr = 0, unsigned poke_value = 0);
+    void call(unsigned vector, unsigned d0, int level = 0);      // fonction du pilote, voir AtariSound::call
     // octet de la bibliothèque du moteur Atari (archive 0, chargée en $B66C) ; -1 hors de l'archive
     int lib(unsigned addr) const {
         return addr >= 0xB66C && addr - 0xB66C < lib_.size() ? lib_[addr - 0xB66C] : -1;
@@ -45,8 +45,9 @@ public:
     const std::vector<std::pair<int, int>>& ambiences() const { return ambiences_; }
     bool sample_playing() const;
     void stop();
+    void freeze(bool on);                        // arrêt sur place, le temps d'une réplique d'origine
     bool busy(int channel) const;
-    uint32_t peek32(unsigned a) const;           // mémoire du pilote (générique : avancée de la partition)
+    uint32_t score_position() const;             // avancée de la partition (générique)
     double seconds() const;
     // Banque musicale du lieu (index du paquet) d'après la table du jeu (archive 0, $BAF0), -1 si aucune.
     int bank_for_room(int room) const;

@@ -193,9 +193,9 @@ logic::Task<int> Game::pick_amount(int since) {
 
 // --- paroles ---
 
-// Dit une réplique : texte (sauf sous-titres coupés) et voix ; rend la main quand elle est finie
-logic::Task<> Game::speak(int reply, int person) {
-    static constexpr int kPitch[LogicTables::kPersons] = {3, 3, 2, -1, 0, -2, -2, -1, -3};
+// Dit une réplique : texte (sauf sous-titres coupés) et voix ; rend la main quand elle est finie.
+// on_screen : elle vient du personnage affiché, dont le visage s'anime
+logic::Task<> Game::speak(int reply, int person, bool on_screen) {
     const int voice = host_.cpu().rb(ds32(kVoiceOption)), subtitles = host_.cpu().rb(ds32(kSubtitleOption));
     call_service(22, {});
     Patch behind;
@@ -205,10 +205,13 @@ logic::Task<> Game::speak(int reply, int person) {
         transition(1, 5, 6, kLeft, kTop, kRight, kBottom);
     }
     if (voice == 0 || (voice == 0xFF && subtitles == 0xFF)) {
-        host_.random(0, 3);                         // mouvement des lèvres, tiré au sort par l'original
-        const int pitch = kPitch[person];
+        const int expressions = host_.random(0, 3); // suite d'expressions du visage
+        expressions_ = on_screen ? expressions : -1;
+        const int pitch = kVoicePitch[static_cast<size_t>(person)];
         call_service(30, {pitch < 0 ? -1 : 0, pitch, reply < 0 ? -1 : 0, reply});
         co_await bridge_.next_slice();              // reprend quand la réplique est finie
+    } else if (voice == 0xFF && subtitles == 0) {
+        co_await pause(250);                        // texte seul : cinq secondes pour le lire
     }
     if (subtitles == 0) {
         put_back(behind, false);
@@ -452,7 +455,7 @@ logic::Task<int> Game::exchange(Exchange& e, int outcome) {
         case kRecite:
             if (const int k = co_await pick_note(); k >= 0) {
                 const GameState s = live();
-                if (s.note_person[k] != -1) co_await speak(s.note_reply[k], s.note_person[k]);
+                if (s.note_person[k] != -1) co_await speak(s.note_reply[k], s.note_person[k], false);
             }
             break;
         case kGive: e.reply = co_await give(e); talking = true; break;

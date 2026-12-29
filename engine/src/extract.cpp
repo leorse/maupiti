@@ -138,9 +138,9 @@ Files build(const Originals& src) {
         out[ui[k]] = *e;
     }
 
-    // polices et alphabet (0, 1), textes (7, 8), tables (9), état de départ (23), son (pilote, banques), médias, lieux (ambiance : entrée 2 ; animations : entrée 3)
+    // polices et alphabet (0, 1), textes (7, 8), tables (9), état de départ (23), son (pilote, banques), médias, voix (16 sons des phonèmes, 17 script phonétique), lieux (ambiance : entrée 2 ; animations : entrée 3)
     out["atari/map.bin"] = atari.map;
-    std::vector<int> wanted = {0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 18, 19, 20, 21, 22, 23, 54, 55, 60, 61, 62, 63, 64};
+    std::vector<int> wanted = {0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 54, 55, 60, 61, 62, 63, 64};
     for (int arc = 24; arc <= 52; ++arc) wanted.push_back(arc);
     for (int arc : wanted) {
         const auto a = atari.entries.find(arc);
@@ -163,7 +163,7 @@ bool has_size(const fs::path& p, uintmax_t size) {
 
 // fichiers absents des données extraites par une version antérieure du jeu
 constexpr std::array kNeeded = {"atari/arc07/entry000.bin", "atari/arc08/entry000.bin", "atari/arc09/entry000.bin",
-                                "atari/arc23/entry000.bin"};
+                                "atari/arc16/entry000.bin", "atari/arc17/entry000.bin", "atari/arc23/entry000.bin"};
 
 bool complete(const fs::path& data) {
     std::ifstream f(data / kManifest);

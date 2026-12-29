@@ -1,5 +1,6 @@
 #include "audio.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -104,12 +105,30 @@ bool Audio::play(const fs::path& file) {
     cvt.buf = pcm.data.data();
     cvt.len = len;
     if (r > 0 && SDL_ConvertAudio(&cvt) != 0) return false;
-    SDL_QueueAudio(dev_, pcm.data.data(), static_cast<Uint32>(r > 0 ? cvt.len_cvt : len));
+    length_ = static_cast<Uint32>(r > 0 ? cvt.len_cvt : len);
+    shape_ = VoiceShape::of({reinterpret_cast<const int16_t*>(pcm.data.data()), length_ / sizeof(int16_t)}, spec_.freq);
+    SDL_QueueAudio(dev_, pcm.data.data(), length_);
+    return true;
+}
+
+bool Audio::play(const std::vector<int16_t>& samples) {
+    if (!dev_ || samples.empty()) return false;
+    stop();
+    length_ = static_cast<Uint32>(samples.size() * sizeof(int16_t));
+    shape_ = VoiceShape::of(samples, spec_.freq);
+    SDL_QueueAudio(dev_, samples.data(), length_);
     return true;
 }
 
 void Audio::stop() {
     if (dev_) SDL_ClearQueuedAudio(dev_);
+}
+
+double Audio::position() const {
+    if (!dev_ || !length_) return 0;
+    // le bloc que le système vient de prendre n'est pas encore entendu
+    const double taken = static_cast<double>(length_ - std::min(length_, SDL_GetQueuedAudioSize(dev_))) - spec_.size;
+    return std::max(0.0, taken) * 1000 / (spec_.freq * static_cast<double>(sizeof(int16_t)));
 }
 
 bool Audio::playing() const { return dev_ && SDL_GetQueuedAudioSize(dev_) > 0; }

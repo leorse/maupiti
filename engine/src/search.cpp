@@ -87,7 +87,7 @@ logic::Task<int> Game::object_dialog(Place where, int index, int slot) {
         set_ds16(kAction, -1);
         logic::Host::Input in;
         while (true) {
-            clock({.hourly = true, .shown = true, .extras = true, .noises = true});
+            co_await clock_and_noises({.hourly = true, .shown = true, .extras = true});
             if (!ds8(kEnd)) {
                 in = host_.read_input();
                 set_ds16(kMouseX, in.x);
@@ -166,7 +166,7 @@ logic::Task<int> Game::object_dialog(Place where, int index, int slot) {
             }
             if (action == kSmell) message(t.description(LogicTables::Smell, object));
             if (action == kTouch) {
-                call_service(51, {0, 10});
+                co_await pause(11);
                 const int start = ticks();
                 set_cursor(6, 5);
                 mouse_bounds(0x113, 0xAF, 0xFB, 0x95, 0x12D, 0xC3);

@@ -33,6 +33,7 @@ constexpr int kDead = 1, kThrownOut = 3;            // Game::end_with
 
 logic::Task<> Game::pause(int frames) {
     const uint64_t until = clock_ms_ + (quick_speech ? 0 : static_cast<uint64_t>(frames) * 20);
+    if (std::getenv("MAUPITI_DEBUG")) std::fprintf(stderr, "pause de %d trames à %llu ms\n", frames, static_cast<unsigned long long>(clock_ms_));
     while (clock_ms_ < until) co_await bridge_.next_slice();
 }
 
@@ -42,6 +43,7 @@ logic::Task<> Game::wait_tune() {
     const uint64_t start = clock_ms_;
     while (clock_ms_ - start < 500 && !music_->busy(0)) co_await bridge_.next_slice();     // il démarre
     while (clock_ms_ - start < 30000 && music_->busy(0)) co_await bridge_.next_slice();
+    if (std::getenv("MAUPITI_DEBUG")) std::fprintf(stderr, "fin du son attendue %llu ms\n", static_cast<unsigned long long>(clock_ms_ - start));
 }
 
 logic::Task<> Game::swoon(bool waking) {
@@ -131,7 +133,8 @@ void Game::start_swoon(bool waking, const Palette& palette) {
         }
     }
     s.steps.back().fade = waking ? 24 : s.steps.back().fade;
-    if (music_) { music_->stop(); bank_sound(0x35); }
+    sound([](AtariMusic& m) { m.stop(); });
+    bank_sound(0x35);
     swoon_ = std::move(s);
     flip(0, 0, kScreenW - 1, kScreenH - 1);
     pal_ = swoon_palette();
@@ -159,7 +162,7 @@ bool Game::swoon_step(uint32_t elapsed_ms) {        // vrai tant que l'effet dur
         swoon_.elapsed -= swoon_.steps[swoon_.at].ms;
         if (swoon_.at + 1 == swoon_.steps.size()) {
             if (!swoon_.waking) std::fill(screen_.begin(), screen_.end(), uint8_t{0});
-            pal_ = swoon_.waking ? swoon_.palette : Palette{};
+            lit_ = pal_ = swoon_.waking ? swoon_.palette : Palette{};
             swoon_ = {};
             changed_ = true;
             return false;
@@ -283,7 +286,7 @@ logic::Task<> Game::wake_up() {
     change_energy(-(s.energy / 4), true);
     set_ds16(kShownDay, -1);
     set_ticks(start);
-    clock({.now = true, .hourly = true, .full_dial = true, .energy = true, .noises = true, .again = true});
+    co_await clock_and_noises({.now = true, .hourly = true, .full_dial = true, .energy = true, .again = true});
     co_await swoon(true);
     free_mouse();
     set_cursor(3, 5);
@@ -356,7 +359,7 @@ logic::Task<> Game::show_clues() {
 // « Accoster » ou « Suivre » quelqu'un
 logic::Task<Game::Tail> Game::meet(int person) {
     const LogicTables& t = pack_.tables();
-    call_service(51, {0, 0x0A});
+    co_await pause(11);
     clear_menu_bar();
     const int left = t.word(0x109, 0), right = left + t.byte(0x102, 9);
     menu_list(menu_texts(0x10A, person, 1), kInterfaceTexts, left, 0);

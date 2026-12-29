@@ -10,8 +10,8 @@ Chaque étape produit un résultat vérifiable avant de passer à la suivante.
 | 3 | Décodage des données Atari et comparaison PC / Atari | **fait** : images, textes, polices, sons numérisés, musique (pilote son et formats, docs/architecture.md §12) |
 | 4 | Compréhension de la logique du jeu | **en cours** : architecture, API moteur, démarrage, interrogatoires complets (matrices, « Argumenter », objets : 445/450 répliques attribuées) ; reste la décompilation du reste de la logique Pascal (déplacements, objets, événements, fins) |
 | 5 | Squelette du moteur C++20 / SDL | **fait** (visionneuse : lieux, éclairages, cadre, textes) |
-| 6 | Reprogrammation du jeu, morceau par morceau | **en cours, jouable** : logique entièrement en C++, données des seules disquettes Atari (étape 8) ; reste les transitions (voir « État de l'adaptation ») |
-| 7 | Son : **musique et bruitages Atari** (demande explicite), nouvelles voix | **en cours** : pilote son Atari émulé ; ambiances des lieux, séquences horaires, jingles, bruitage de fouille déclenchés comme le moteur Atari ; voix des personnages (OGG) ; bruitages d'ambiance relancés par les animations ; reste quelques services son |
+| 6 | Reprogrammation du jeu, morceau par morceau | **en cours, jouable** : logique entièrement en C++, données des seules disquettes Atari (étape 8) ; reste à faire : voir « État de l'adaptation » |
+| 7 | Son : **musique et bruitages Atari** (demande explicite), nouvelles voix | **en cours** : pilote son Atari réécrit en C++ ; ambiances des lieux, séquences horaires, jingles, bruitage de fouille déclenchés comme le moteur Atari ; voix des personnages (OGG) ; bruitages d'ambiance relancés par les animations ; reste quelques services son |
 | 8 | Finitions (options, sous-titres, filtres) | à faire |
 | 9 | Distribution (exe + assistant d'extraction) | **en cours** : extraction par le moteur au premier lancement ; reste l'exécutable distribuable |
 
@@ -21,9 +21,10 @@ Chaque étape produit un résultat vérifiable avant de passer à la suivante.
    tel quel (textes, titre, logo, dissolutions, attentes calées sur la partition) ; docs/architecture.md §16.
    Début vérifié sur Steem (8, 14, 21, 27 s) ; reste la suite des crédits (attentes en boucles de calcul,
    estimées à 18 cycles par tour).
-2. **Deux éditions**, choisies au lancement (plus tard, peut-être un lanceur ou une option) :
+2. **Deux éditions**, à choisir au lancement sur un **écran de choix du mode** (demandé le 29 décembre 2026, à faire plus tard).
+   Déjà possible : changer de voix dans la fenêtre de test (F9) ou par `--voix originales|ameliorees`.
    * **Originale** : identique à la version Atari, y compris les **voix d'origine** (synthèse par phonèmes,
-     script phonétique et échantillons à décoder et rejouer comme l'Atari).
+     script phonétique et échantillons rejoués comme l'Atari) : voix **faites** (`face.cpp`).
    * **Refonte** : nouvelles voix (OGG), gameplay simplifié (actions proches fusionnées : sentir/sonder,
      regarder/fouiller…), éventuellement de nouvelles images.
 3. **Combler les derniers écarts** entre l'originale et la refonte ; vérifier que le scénario est le même (une
@@ -54,7 +55,7 @@ les graphismes et les sons de la version Atari ST. Détail des services : `docs/
   * Fouille, lecture de documents, déplacements.
   * Interrogatoire : décor grisé, portrait, menus de questions.
   * Filature : carte de l'île, portraits, marqueurs qui avancent, temps qui passe.
-* **Son** : pilote son Atari d'origine émulé (68000 + MFP + YM2149), commandé comme le moteur Atari.
+* **Son** : pilote son Atari réécrit en C++, commandé comme le moteur Atari.
   * Arrivée dans un lieu : jeu de sons du lieu, ambiance, échantillon d'entrée.
   * Bruitage de chaque animation (ventilateur…) relancé à chaque cycle, comme sur Atari, tant qu'elle se voit.
   * Séquence de la banque du lieu selon l'heure (vagues et grincements de la cabine…).
@@ -70,10 +71,9 @@ les graphismes et les sons de la version Atari ST. Détail des services : `docs/
 * **Animations des décors** : seul le premier segment du programme est joué. Le programme Atari en passe d'autres
   sur événement (`$10F56`, par exemple un ventilateur arrêté) ; la logique PC n'a pas d'équivalent, il faudra
   trouver ces appels dans le programme Atari (archive 6). Pas de masque devant les personnages.
-* **Animation des personnages** en interrogatoire (bouche, yeux), synchronisée avec les voix.
-* **Transitions** : fondus et effets d'apparition (service 18, modes 2 et 3) affichés d'un coup ; tremblement d'écran
-  (16) approximatif.
-* **Pauses de la logique** (services 49 et 51) ignorées : certaines séquences défilent trop vite.
+* **Animation des personnages** en interrogatoire (bouche, yeux), synchronisée avec les voix : fait (étape 8).
+* **Transitions** d'écran (fondus, cadres, trames) et évanouissement : fait (étape 8).
+* **Pauses de la logique** (services 49 et 51) : fait (étape 8).
 * **Principe (décision du 23 décembre 2026)** : comportement identique à la version Atari ; la version PC n'est plus
   une référence. Chaque service doit reproduire ce que fait l'Atari.
 * **Texte à l'écran**
@@ -164,6 +164,11 @@ But : les seules disquettes Atari, sans fichier PC ni émulation (logique 8086, 
   barre de menus (ouverture au survol) et sauvegarde au format Atari (`menus.cpp`), comparés de même ;
   dessin des lieux (`scene.cpp`), documents et messages codés (`documents.cpp`), comparés de même ;
   démarrage (`startup.cpp`), textes, tables et images lus sur les seules disquettes Atari : le jeu n'a plus besoin de la
-  version PC ni du 8086, gardés pour les contrôles.
-* **Reste** : bouche des personnages qui parlent ; pilote de son ; puis retrait des émulateurs et des
-  fichiers PC.
+  version PC ni du 8086, gardés pour les contrôles ;
+  pilote de son (`sound_driver.cpp`, `atari_sound.cpp`), comparé au programme 68000 tic par tic, sans différence : le
+  jeu ne contient plus d'émulation active (Musashi et le 8086 ne servent qu'aux contrôles) ;
+  visage des personnages qui parlent (`face.cpp`), comparé au programme 68000, sans différence, et calé sur les voix ;
+  transitions d'écran (`screen_effect.cpp`), comparées au programme 68000 étape par étape, sans différence ;
+  pauses du jeu et cadence de l'horloge relevées dans le programme Atari ;
+  voix d'origine (synthèse par phonèmes), comparées échantillon par échantillon, sans différence.
+* **Reste** : retrait des émulateurs et des fichiers PC (contrôles compris).

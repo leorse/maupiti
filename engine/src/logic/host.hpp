@@ -54,7 +54,7 @@ public:
     uint32_t input = 0x5658A;
     uint32_t tick_addr() const { return input + 0x16; }
     bool tick_per_read = true;                           // vrai : un tic par lecture (oracle) ; faux : tick()
-    // interruption d'horloge (1Ch, 18,2 Hz) comme maup.exe (02DB:06F0) : toutes les 36 interruptions, +0x200
+    // compteur du jeu : +2 tous les 36 appels (maup.exe 02DB:06F0) ; Game l'appelle à la cadence Atari, +2 toutes les 2,02 s
     void tick() {
         if (--tick_div_ > 0) return;
         tick_div_ = 36;
@@ -71,6 +71,7 @@ public:
     // tranche d'exécution sans arrêt sur l'attente (jeu interactif)
     void run_slice(uint64_t steps) { cpu_.run(steps); }
     bool waiting() const { return idle_polls_ >= 3; }   // la logique attend une action
+    void seed(uint32_t value) { rng_ = value; }          // hasard différent d'une partie à l'autre
     int random_mode = 0;                                 // 0 : hasard ; 1 : borne basse (tests)
     uint64_t service_calls = 0;
 

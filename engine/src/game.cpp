@@ -16,7 +16,7 @@ namespace maupiti {
 namespace {
 constexpr uint32_t kDescriptor1 = 0x9FF00;     // descripteurs rendus par les services 1 et 6 (zone libre)
 constexpr uint32_t kDescriptor6 = 0x9FF10;
-constexpr double kTickMs = 1000.0 / 18.2065;   // horloge du PC (interruption 1Ch)
+constexpr double kTickMs = 2020.0 / 36;        // Host::tick ajoute 2 tous les 36 appels ; Atari : toutes les 101 trames ($10646)
 constexpr uint64_t kInstrPerMs = 4000;         // vitesse d'exécution de la logique
 // couleur transparente de la planche des menus et du curseur : 2 pour maup.exe, dans son ordre VGA (bits
 // inversés) ; c'est la couleur 4 dans l'ordre Atari de nos images
@@ -59,6 +59,7 @@ Game::Game(const Pack& pack, const std::filesystem::path& pack_dir, AtariMusic* 
     host_.new_game = [this]() { return (from ? *from : pack_.start_state()).to_logic(); };
     host_.on_poll = [this](uint16_t where, uint32_t frame) { on_wait(where, frame); };
     host_.tick_per_read = false;
+    patterns_ = EffectPatterns(atari_dir_);
     ok_ = true;
 }
 
@@ -83,7 +84,7 @@ void Game::update(uint32_t elapsed_ms) {
     tick_acc_ += static_cast<double>(elapsed_ms) * time_scale;
     while (tick_acc_ >= kTickMs) {
         tick_acc_ -= kTickMs;
-        if (!clock_stopped) host_.tick();
+        if (!clock_stopped && !(frozen_ && effects_.empty())) host_.tick();
         ++ticks_;
     }
     // animations du décor : une étape par trame de l'Atari (50 Hz), même quand la logique attend
@@ -105,6 +106,7 @@ void Game::update(uint32_t elapsed_ms) {
     }
     // vitesse d'un PC de l'époque (environ 4 millions d'instructions par seconde) : la logique compte aussi
     // sur la durée de ses boucles
+    if (effect_step(elapsed_ms)) return;            // transition d'écran
     clock_ms_ += elapsed_ms;
     if (markers_moving_) {                          // déplacement des marqueurs : la logique attend la fin
         // maup.exe avance chaque marqueur d'un point par pas (axe principal), environ 8 ms par pas
@@ -124,8 +126,13 @@ void Game::update(uint32_t elapsed_ms) {
     if (swoon_step(elapsed_ms)) return;             // étourdissement
     if (speaking_) {                                // réplique en cours : la logique attend (au moins 1 s)
         const bool busy = voice_busy ? voice_busy() : false;
+        if (lips_.active())
+            show_face(lips_.picture(voice_position && ((frozen_ && busy) || (voice_shape && voice_shape())) ? voice_position() : static_cast<double>(clock_ms_ - speak_start_)));
         if (busy || clock_ms_ - speak_start_ < speak_min_) return;
         speaking_ = false;
+        if (std::exchange(frozen_, false) && music_) music_->freeze(false);
+        lips_.stop();
+        show_face(0);
     }
     if (original_logic) host_.run_slice(static_cast<uint64_t>(std::min<uint32_t>(elapsed_ms, 100)) * kInstrPerMs);
     else bridge_.step();
@@ -223,7 +230,9 @@ const std::vector<int> kCursorSeq[9] = {
 void Game::render(Screen& scr) const {
     if (!swoon_.steps.empty()) return render_swoon(scr);
     auto& px = const_cast<std::vector<uint32_t>&>(scr.pixels());
-    for (size_t i = 0; i < screen_.size(); ++i) px[i] = st_to_argb(pal_[screen_[i] & 15]);
+    const ScreenEffect::Pixels& screen = displayed();
+    const Palette& pal = effects_.empty() ? lit_ : effects_.front().effect->palette();
+    for (size_t i = 0; i < screen.size(); ++i) px[i] = st_to_argb(pal[screen[i] & 15]);
     const std::vector<uint8_t>* front = current_room_ >= 0 ? &pack_.rooms()[current_room_].front : nullptr;
     if (front && front->empty()) front = nullptr;
     // animations du décor : par bloc de 16 pixels d'une ligne, seulement si l'écran y montre l'image de départ
@@ -236,7 +245,7 @@ void Game::render(Screen& scr) const {
                     const int X = a.x + x, Y = a.y + y;
                     if (X < run.clip[0] || X >= run.clip[2] || Y < run.clip[1] || Y >= run.clip[3]) continue;
                     if (front && (*front)[static_cast<size_t>(Y) * kScreenW + X]) continue;
-                    px[static_cast<size_t>(Y) * kScreenW + X] = st_to_argb(pal_[a.pixel(run.frame, x, y) & 15]);
+                    px[static_cast<size_t>(Y) * kScreenW + X] = st_to_argb(pal[a.pixel(run.frame, x, y) & 15]);
                 }
             }
     }
@@ -254,17 +263,17 @@ void Game::render(Screen& scr) const {
             const auto& line = (*k.s->rows)[row];
             const size_t at = static_cast<size_t>(Y) * kScreenW;
             bool shown = true;
-            for (int X = std::max(k.x, r.image.x); X < std::min(k.x + 16, x2) && shown; ++X) shown = screen_[at + X] == scene_[at + X];
+            for (int X = std::max(k.x, r.image.x); X < std::min(k.x + 16, x2) && shown; ++X) shown = screen[at + X] == scene_[at + X];
             if (!shown) continue;
             for (int X = std::max(k.x, r.image.x); X < std::min(k.x + 16, x2); ++X) {
                 const uint8_t v = line[static_cast<size_t>(X - k.x)];
-                if (v < 16 && (r.front.empty() || !r.front[at + X])) px[at + X] = st_to_argb(pal_[v]);
+                if (v < 16 && (r.front.empty() || !r.front[at + X])) px[at + X] = st_to_argb(pal[v]);
             }
         }
     }
     for (size_t k = 0; k < markers_.size(); ++k) {  // formes 7 et 8 de la planche (128,36) et (176,36), 16x12
         const Marker& m = markers_[k];
-        if (!m.shown) continue;
+        if (!m.shown || (in_transition() && !effects_.front().markers[k])) continue;
         const int sx = k == 0 ? 128 : 176, sy = 36, x0 = static_cast<int>(m.x), y0 = static_cast<int>(m.y);
         // couleur transparente : 2 pour maup.exe, mais la planche PC n'en a pas (fond 4) : celle du coin
         const uint8_t clear = skin_[static_cast<size_t>(sy) * kScreenW + sx];
@@ -276,7 +285,7 @@ void Game::render(Screen& scr) const {
                 px[static_cast<size_t>(Y) * kScreenW + X] = st_to_argb(pal_[v & 15]);
             }
     }
-    if (mouse_x_ >= 0 && cursor_drawn()) {          // curseur Atari : image courante de l'animation, 16x16
+    if (mouse_x_ >= 0 && (in_transition() ? effects_.front().cursor : cursor_drawn())) {   // curseur Atari : image courante de l'animation, 16x16
         const int sx = kCursorImage[cursor_image_][0], sy = kCursorImage[cursor_image_][1];
         const int rows = cursor_image_ >= 22 ? 12 : 16;
         for (int y = 0; y < rows; ++y)
@@ -317,7 +326,7 @@ void Game::context_music() {
         static constexpr int kCabin[2] = {0x21, 0x1E};
         cabin_toggle_ ^= 1;
         cabin_jingle_ = true;
-        music_->effect(kCabin[cabin_toggle_], 0x148, 0x44);
+        sound([n = kCabin[cabin_toggle_]](AtariMusic& m) { m.effect(n, 0x148, 0x44); });
         return;
     }
     if (music_context_ == 0x19) cabin_started_ = true;
@@ -325,17 +334,17 @@ void Game::context_music() {
     if (code < 0) return;
     if (code == 0xFE) {
         map_cycle_ = map_cycle_ >= 4 ? 0 : map_cycle_ + 1;
-        music_->effect(0x22 + map_cycle_);
+        sound([n = 0x22 + map_cycle_](AtariMusic& m) { m.effect(n); });
     } else if (code == 0xFF) {
         static constexpr int kCycle[4] = {0x27, 0x1F, 0x28, 0x29};
         ff_cycle_ = ff_cycle_ >= 3 ? 0 : ff_cycle_ + 1;
-        music_->effect(kCycle[ff_cycle_]);
+        sound([n = kCycle[ff_cycle_]](AtariMusic& m) { m.effect(n); });
     } else if (code < 0x80) {
         // pas de morceau : la banque n'est qu'un jeu de sons pour l'ambiance du lieu
         const int arc = music_context_ < 30 && music_context_ < static_cast<int>(atari_map_.size())
                             ? atari_map_[music_context_] : -1;
         room_code_ = code >= 0x14 ? code - 0x14 : code;
-        music_->room(room_code_, arc);
+        sound([n = room_code_, arc](AtariMusic& m) { m.room(n, arc); });
     }
 }
 
@@ -381,7 +390,7 @@ bool Game::anim_block_shown(const AnimRun& run, int y, int bx) const {
         if (X >= kScreenW || Y >= kScreenH || x >= a.width) return false;
         if (X < run.clip[0] || X >= run.clip[2] || Y < run.clip[1] || Y >= run.clip[3]) continue;   // hors décor
         any = true;
-        if (screen_[static_cast<size_t>(Y) * kScreenW + X] != run.base[static_cast<size_t>(y) * a.width + x])
+        if (displayed()[static_cast<size_t>(Y) * kScreenW + X] != run.base[static_cast<size_t>(y) * a.width + x])
             return false;
     }
     return any;
@@ -448,7 +457,7 @@ void Game::walker_load(Walker& k, size_t entry) {
 bool Game::walker_step(Walker& k) {
     if (!k.alive) return false;
     // $1096A : la piste d'ambiance de l'image, comme pour les animations (sans effet tant qu'elle joue)
-    if (const int sound = k.s->frames[static_cast<size_t>(k.cur)].sound; sound && music_ && scene_shown()) music_->call(0x138, sound - 1);
+    if (const int sound = k.s->frames[static_cast<size_t>(k.cur)].sound; sound && music_ && !in_transition() && scene_shown()) music_->call(0x138, sound - 1);
     if (--k.delay > 0) return false;
     const auto& e = k.path[k.entry];
     k.delay = e.delay;
@@ -560,7 +569,7 @@ bool Game::anim_step(AnimRun& run) {
 
 void Game::stop_effects() {
     jingle_on_ = false;
-    if (music_) music_->call(0x17E, 0);
+    sound([](AtariMusic& m) { m.call(0x17E, 0); });
 }
 
 void Game::hour_sound(int h) {
@@ -579,7 +588,7 @@ void Game::hour_sound(int h) {
         unsigned a = list;
         for (int guard = 0; guard < 32 && music_->lib(a) >= 0 && hh >= music_->lib(a); ++guard) a += 2;
         const int seq = music_->lib(a + 1);
-        if (seq >= 0 && seq < 0x80) music_->call(0x164, static_cast<unsigned>(seq));
+        if (seq >= 0 && seq < 0x80) sound([seq](AtariMusic& m) { m.call(0x164, static_cast<unsigned>(seq)); });
     }
     // heures marquantes ($BBFC : 5 couples heure, bruitage - 14), une seule fois : bruitage dans les lieux 0-6, 12
     bool special = false;
@@ -589,8 +598,7 @@ void Game::hour_sound(int h) {
             if (!special_done_[k] && (ctx <= 6 || ctx == 12) && ctx >= 0) {
                 special_done_[k] = true;
                 const int level = music_->lib(0xB99E + ctx);
-                music_->call(0x148, static_cast<unsigned>(music_->lib(0xBBFD + 2 * k) + 14), 0x17A,
-                             static_cast<unsigned>(level & 0xFF));
+                sound([n = music_->lib(0xBBFD + 2 * k) + 14, level](AtariMusic& m) { m.call(0x148, static_cast<unsigned>(n), level & 0xFF); });
             }
         }
     // sinon, une fois sur 8 : bruitage d'ambiance suivant de la liste $BC5E
@@ -598,14 +606,14 @@ void Game::hour_sound(int h) {
         rng_ = rng_ * 1103515245u + 12345u;
         if ((rng_ >> 16) % 8 == 0) {
             random_fx_ = random_fx_ >= 5 ? 0 : random_fx_ + 1;
-            music_->call(0x144, static_cast<unsigned>(music_->lib(0xBC5E + random_fx_)));
+            sound([n = music_->lib(0xBC5E + random_fx_)](AtariMusic& m) { m.call(0x144, static_cast<unsigned>(n)); });
         }
     }
     // échantillon 0x83 ($B906 : volume de la table $B92A du lieu), une seule fois, à l'heure 0x45
     if (h == 0x45 && !sample83_done_ && ctx >= 0 && ctx < 34) {
         sample83_done_ = true;
         if (const int v = music_->lib(0xB92A + ctx); v > 0)
-            music_->call(0x14C, 0, 0x17A, static_cast<unsigned>(v & 0xFF));
+            sound([v](AtariMusic& m) { m.call(0x14C, 0, v & 0xFF); });
     }
 }
 
@@ -619,14 +627,99 @@ std::vector<Image> Game::atari_entry(int arc, int entry) const {
 
 // Marque des coups sur le visage du personnage interrogé (Atari $1226E : dernière des trois images de chacun)
 void Game::draw_bruise(bool shown) {
-    static constexpr int kFace[LogicTables::kPersons][2] = {{0x30, 0x46}, {0x40, 0x47}, {0x40, 0x48}, {0x30, 0x4E}, {0x40, 0x49},
-                                                            {0x40, 0x47}, {0x30, 0x41}, {0x30, 0x4A}, {0x30, 0x48}};
     if (interlocutor_ < 0 || interlocutor_ >= LogicTables::kPersons) return;
     const auto images = atari_entry(15, 3 * interlocutor_ + 3);
     if (images.empty()) return;
-    const auto& [x, y] = kFace[interlocutor_];
+    const auto [x, y] = FacePictures::corner(interlocutor_);
     draw_image(images[0], x - 0x120, y);
     if (shown) flip(images[0].x + x - 0x120, y, images[0].x + x - 0x120 + images[0].width - 1, images[0].y + y + images[0].height - 1);
+    if (shown) face_.bruise(images);
+}
+
+// Prépare les neuf images du visage, à partir de celui qui vient d'être dessiné (Atari $120C2)
+void Game::prepare_face(bool beaten) {
+    const auto [x, y] = FacePictures::corner(interlocutor_);
+    std::vector<uint8_t> strip;
+    for (int j = 0; j < FacePictures::kHeight; ++j)
+        for (int i = 0; i < FacePictures::kWidth; ++i) strip.push_back(work_[static_cast<size_t>(y + j) * kScreenW + x + i]);
+    face_.build(strip, atari_entry(15, 3 * interlocutor_ + 2));
+    if (beaten) face_.bruise(atari_entry(15, 3 * interlocutor_ + 3));
+    face_shown_ = 0;
+}
+
+void Game::start_lips(int reply, int pitch) {
+    const int expressions = std::exchange(expressions_, -1);
+    lips_.stop();
+    if (expressions < 0 || quick_speech || !face_.ready()) return;
+    if (!script_) script_.emplace(atari_dir_);
+    lips_.start(script_->read(reply, pitch, expressions), voice_shape ? voice_shape() : nullptr);
+}
+
+// Comme l'original, directement à l'écran : le tampon de travail garde le visage au repos
+void Game::show_face(int picture) {
+    if (picture == face_shown_ || !face_.ready() || interlocutor_ < 0) return;
+    face_shown_ = picture;
+    const auto [x, y] = FacePictures::corner(interlocutor_);
+    for (int j = 0; j < FacePictures::kHeight; ++j)
+        for (int i = 0; i < FacePictures::kWidth; ++i) screen_[static_cast<size_t>(y + j) * kScreenW + x + i] = face_.at(picture, i, j);
+    changed_ = true;
+}
+
+// Service 18 (Atari $D424). modes 2 et 3 : tout l'écran ; 4 et 5 : rectangle (x arrondis à 16) ; 0, 1, 6 : couleurs seules
+void Game::screen_transition(int mode, int effect, ScreenEffect::Box box) {
+    const bool instant = quick_speech || !transitions;
+    ScreenEffect::Pixels before{};
+    if (!instant && !closed_) before = screen_;
+    if (mode == ScreenEffect::kOpenFrame || mode == ScreenEffect::kCloseFrame) flip(0, 0, kScreenW - 1, kScreenH - 1);
+    else if (mode == ScreenEffect::kDissolve || mode == ScreenEffect::kDissolveWithColours)
+        flip(box.x1 & 0xFFF0, box.y1, (box.x2 & 0xFFF0) + 15, std::min(box.y2, kScreenH - 1));
+    const Palette from = lit_;
+    // les cadres et la trame du mode 5 gardent les couleurs de l'écran
+    if (mode == ScreenEffect::kFadeOut) lit_ = {};
+    else if (mode == ScreenEffect::kFadeIn || mode == ScreenEffect::kDissolveWithColours || mode == ScreenEffect::kColours) lit_ = pal_;
+    changed_ = true;
+    if (instant) return;
+    if (mode != ScreenEffect::kColours) closed_ = mode == ScreenEffect::kCloseFrame && effect == 1;
+    if (mode == ScreenEffect::kOpenFrame || mode == ScreenEffect::kCloseFrame) box = {0, 0, kScreenW - 1, kScreenH - 1};
+    Pending p;
+    p.effect.emplace(mode, effect, box, before, screen_, from, pal_, patterns_);
+    p.cursor = cursor_drawn();
+    for (size_t k = 0; k < p.markers.size(); ++k) p.markers[k] = markers_[k].shown;
+    effects_.push_back(std::move(p));
+}
+
+bool Game::effect_step(uint32_t elapsed_ms) {
+    if (effects_.empty()) return false;
+    effect_ms_ += std::min<uint32_t>(elapsed_ms, 100);
+    changed_ = true;
+    while (!effects_.empty()) {
+        if (auto& e = effects_.front().effect) {
+            if (!e->done()) {
+                if (effect_ms_ < e->wait()) return true;
+                effect_ms_ -= e->wait();
+                e->advance();
+                continue;
+            }
+            effects_.pop_front();
+        } else {
+            const auto action = std::move(effects_.front().action);
+            effects_.pop_front();
+            action();
+        }
+    }
+    effect_ms_ = 0;
+    return false;
+}
+
+void Game::after_effects(std::function<void()> action) {
+    if (effects_.empty()) return action();
+    Pending p;
+    p.action = std::move(action);
+    effects_.push_back(std::move(p));
+}
+
+void Game::sound(std::function<void(AtariMusic&)> play) {
+    if (music_) after_effects([this, play = std::move(play)] { play(*music_); });
 }
 
 void Game::flip(int x1, int y1, int x2, int y2) {
@@ -1012,6 +1105,8 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
         if (auto face = atari(3 * who + 1); !face.empty()) draw_image(face[0], 0x1C, -1);
         host_.load_resource(0x22, 3 * who + 3, a);
         interlocutor_ = who;
+        lips_.stop();
+        if (who >= 0 && who < LogicTables::kPersons) prepare_face(arg(6) != 0);
         if (arg(6)) draw_bruise(false);
         return 0;
     }
@@ -1061,7 +1156,7 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
         if (music_ && !cabin_jingle_) {
             static constexpr int kJingle[2] = {0x20, 0x1D};
             jingle_cycle_ = jingle_cycle_ >= 1 ? 0 : jingle_cycle_ + 1;
-            music_->call(0x148, static_cast<unsigned>(kJingle[jingle_cycle_]));
+            bank_sound(kJingle[jingle_cycle_]);
             jingle_on_ = true;
         }
         return 0;
@@ -1076,20 +1171,23 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
         return 0;
     }
     case 44:                                        // air n du piano (Atari $B94C) : banques 14 à 28
-        if (music_) { music_->call(0x148, static_cast<unsigned>(14 + arg(0)), 0x178, 1); jingle_on_ = true; }
+        if (music_) { bank_sound(14 + arg(0)); jingle_on_ = true; }
         return 0;
     case 43: return 0;                              // Atari $101CE : relit une partie enregistrée sur disquette (mise au point)
     case 45:                                        // arrêt de la musique
-        if (music_) music_->stop();
+        sound([](AtariMusic& m) { m.stop(); });
         return 0;
     case 50:                                        // élément mobile du décor (Atari $10EF0)
         toggle_mover(arg(0));
         return 0;
-    case 51:                                        // attente (Atari $105D6 : n trames), sans effet ici
+    case 51:                                        // attentes de la logique PC (contrôles) ; la nôtre : pause et wait_tune
     case 49: return 0;
     case 41: {                                      // changement d'heure : palette A, B ou C de l'écran (fondu)
         move_with_time(arg(2));
-        if (pal_set_ok_) { pal_ = lit_palette(pal_set_, current_room_res_, {arg(2), arg(4)}); changed_ = true; }
+        if (pal_set_ok_) { pal_ = lit_palette(pal_set_, current_room_res_, {arg(2), arg(4)}); lit_ = pal_; changed_ = true; }
+        // l'Atari ($D19C) les écrit aussi dans la palette courante de la logique
+        if (pal_set_ok_ && pal_mem_)
+            for (int k = 0; k < 16; ++k) host_.set_be16(pal_mem_ + 2 * static_cast<uint32_t>(k), pal_[static_cast<size_t>(k)]);
         return 0;
     }
     case 18: {                                      // transition d'écran (mode w16) ; palette à w12:w13
@@ -1100,12 +1198,7 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
             for (int k = 0; k < 16; ++k) { np[k] = host_.be16(p + 2 * k); any |= np[k] != 0; }
             if (any && np != pal_) { pal_ = np; changed_ = true; }
         }
-        {   // modes 2 et 3 : tout l'écran (effets) ; 4 et 5 : rectangle (x arrondis à 16) ; 0, 1, 6 : palette seule
-            const int mode = arg(16);
-            if (mode == 2 || mode == 3) flip(0, 0, kScreenW - 1, kScreenH - 1);
-            else if (mode != 0 && mode != 1 && mode != 6)
-                flip(arg(6) & 0xFFF0, arg(4), (arg(2) & 0xFFF0) + 15, std::min(arg(0), 199));
-        }
+        screen_transition(arg(16), arg(14), {arg(6), arg(4), arg(2), arg(0)});
         if (std::getenv("MAUPITI_DEBUG")) {
             const uint32_t p = ptr(w, 12);
             std::fprintf(stderr, "svc18 mode %d palette %05X :", arg(16), p);
@@ -1211,15 +1304,24 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
     }
     case 30:                                        // voix : réplique u (à partir de 1) du script phonétique
         if (!w.empty() && w[0] >= 1) {
-            if (on_voice) on_voice(w[0] - 1, w);
+            after_effects([this, w] {               // le texte se montre d'abord
+                if (frozen_ && music_) music_->freeze(true);    // l'original coupe les interruptions ($C026)
+                if (on_voice) on_voice(w[0] - 1, w);
+                start_lips(w[0], w.size() > 2 ? static_cast<int16_t>(w[2]) : 0);
+            });
             if (original_logic) find_talk();
             // la voix d'origine est bloquante : la logique attend la fin de la réplique (texte affiché)
             speaking_ = true;
+            frozen_ = original_voice && !quick_speech;
             speak_start_ = clock_ms_;
             {   // durée minimale d'affichage : 60 ms par caractère, au moins 1,5 s (voix absente ou courte)
                 const int tid = 1137 + w[0];
                 const size_t len = tid < static_cast<int>(pack_.texts().size()) ? pack_.texts()[tid].size() : 20;
                 speak_min_ = quick_speech ? 0 : std::max<uint64_t>(1500, 60 * len);
+                if (frozen_) {                      // l'original reprend dès la fin de la réplique
+                    if (!script_) script_.emplace(atari_dir_);
+                    speak_min_ = static_cast<uint64_t>(script_->read(w[0], w.size() > 2 ? static_cast<int16_t>(w[2]) : 0, 0).length);
+                }
             }
             host_.cpu().stop = true;
         }
