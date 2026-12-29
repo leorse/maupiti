@@ -1,4 +1,5 @@
 #include "crash_log.hpp"
+#include "version.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -20,7 +21,7 @@ FILE* open_log() {
     const std::time_t t = std::time(nullptr);
     char stamp[64];
     std::strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", std::localtime(&t));
-    std::fprintf(f, "[%s] ", stamp);
+    std::fprintf(f, "[%s] v%s : ", stamp, MAUPITI_VERSION);
     return f;
 }
 

@@ -78,9 +78,19 @@ Depuis `engine/`, avec `C:\msys64\mingw64\bin` dans le PATH (le `Makefile` trouv
 
 | Commande | Résultat |
 |---|---|
-| `mingw32-make dist-zip` | `dist/Maupiti.zip`, à diffuser : exe, DLL, voix améliorées, LISEZMOI et `data/maupiti` vide, sans aucune donnée du jeu original |
+| `mingw32-make dist-zip` | `dist/Maupiti-<version>.zip`, à diffuser : exe, DLL, voix améliorées, LISEZMOI et `data/maupiti` vide, sans aucune donnée du jeu original |
 | `mingw32-make dist` | le même contenu en dossier, `dist/Maupiti` ; y jouer y extrait les données : diffuser alors le zip, préparé à part |
 | `mingw32-make dist-perso` | `dist/Maupiti-perso` et son zip, prêts à jouer : données extraites comprises, à garder pour soi |
+
+### Publier une version
+
+Le numéro n'est écrit qu'à un endroit : `src/version.hpp`. Il apparaît dans le titre de la fenêtre, le journal de plantage
+(`maupiti_crash.log`), le LISEZMOI et le nom des zip.
+
+1. Changer `MAUPITI_VERSION` : troisième chiffre pour une correction, deuxième pour une nouveauté, premier pour une refonte.
+2. Faire le commit, puis `mingw32-make dist-zip` : le zip doit correspondre exactement au code étiqueté.
+3. Étiqueter et pousser : `git tag -a v1.0.0 -m "Version 1.0.0"`, puis `git push origin main v1.0.0`.
+4. Sur GitHub, créer la « release » à partir de cette étiquette et y joindre `dist/Maupiti-1.0.0.zip`.
 
 ## Organisation
 

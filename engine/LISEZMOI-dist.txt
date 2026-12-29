@@ -1,8 +1,11 @@
-Maupiti Island - portage Windows (version de test)
+Maupiti Island - portage Windows, version @VERSION@
 
 Les données du jeu ne sont pas fournies : il faut les deux disquettes Atari ST originales.
+Le jeu (rubrique « Version Atari ST ») et son manuel peuvent être téléchargés sur lankhor.net :
+https://www.lankhor.net/jeux.php?jeu=16&menu=tele
 
 1. Mettre leurs images .STX dans le dossier data\maupiti, telles quelles ou dans un .zip.
+   Le zip de lankhor.net convient sans le décompresser.
    Les noms des fichiers sont libres. Les autres formats (.ST, .MSA, .IPF...) ne sont pas lus.
 2. Double-cliquer sur maupiti.exe, dans ce dossier. Au premier lancement, le jeu extrait ce qu'il
    lui faut ; les disquettes ne servent plus ensuite.
@@ -14,3 +17,7 @@ Sauvegardes : dossier sauvegardes\ (créé à côté de l'exe).
 En cas de plantage : envoyer le fichier maupiti_crash.log (à côté de l'exe).
 
 Après le premier lancement, le dossier data contient les données du jeu original : ne pas le diffuser.
+
+Licence : portage non officiel, logiciel libre sous GPL v3, fourni sans garantie (texte complet : LICENCE.txt).
+Code source de cette version : https://github.com/leorse/maupiti (étiquette v@VERSION@).
+La licence ne couvre pas le jeu original, qui reste la propriété de ses ayants droit.

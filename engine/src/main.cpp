@@ -49,6 +49,7 @@
 #include "screen.hpp"
 #include "game_check.hpp"
 #include "ui.hpp"
+#include "version.hpp"
 
 using namespace maupiti;
 namespace fs = std::filesystem;
@@ -396,7 +397,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "Erreur : %s\n", ex.what());
         maupiti::crash_note(std::string("erreur : ") + ex.what());
         // lancé par double-clic, l'exe n'a pas de console : le dire dans une fenêtre
-        if (interactive) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Maupiti Island", ex.what(), nullptr);
+        if (interactive) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, maupiti::kWindowTitle, ex.what(), nullptr);
         return 1;
     }
     if (!son_what.empty()) return render_atari_wav(pack_dir / "atari", son_what, son_out, son_seconds);
@@ -866,7 +867,7 @@ int main(int argc, char** argv) {
                 SDL_Rect area{0, 0, 1920, 1080};
                 SDL_GetDisplayUsableBounds(std::max(0, SDL_GetWindowDisplayIndex(win)), &area);
                 const int pw = DebugPanel::kWidth * 3 / 2, ph = DebugPanel::kHeight * 3 / 2;
-                panel_win = SDL_CreateWindow("Maupiti Island - test", std::max(area.x, std::min(x + w + 8, area.x + area.w - pw)),
+                panel_win = SDL_CreateWindow((std::string(kWindowTitle) + " - test").c_str(), std::max(area.x, std::min(x + w + 8, area.x + area.w - pw)),
                                              std::max(area.y + 32, y), pw, ph, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN);
                 if (panel_win) panel_ren = SDL_CreateRenderer(panel_win, -1, SDL_RENDERER_ACCELERATED);
                 if (panel_ren) {
@@ -1107,7 +1108,7 @@ int main(int argc, char** argv) {
                     game->render(scr);
                     if (panel_open || panel.show_zones) panel.overlay(scr, *game);
                     SDL_UpdateTexture(tex, nullptr, scr.pixels().data(), kScreenW * 4);
-                    SDL_SetWindowTitle(win, "Maupiti Island");
+                    SDL_SetWindowTitle(win, kWindowTitle);
                     dirty = false;
                 }
             }
@@ -1138,7 +1139,7 @@ int main(int argc, char** argv) {
                 } else if (intro->changed() || dirty) {
                     intro->render(scr);
                     SDL_UpdateTexture(tex, nullptr, scr.pixels().data(), kScreenW * 4);
-                    SDL_SetWindowTitle(win, "Maupiti Island");
+                    SDL_SetWindowTitle(win, kWindowTitle);
                     dirty = false;
                 }
             }
@@ -1147,7 +1148,7 @@ int main(int argc, char** argv) {
                 if (MediaBrowser::handles(page)) media.draw(scr, pack.font8(), page);
                 else jukebox.draw(scr, pack.font8(), page);
                 SDL_UpdateTexture(tex, nullptr, scr.pixels().data(), kScreenW * 4);
-                SDL_SetWindowTitle(win, "Maupiti Island — navigateur de médias (Atari)");
+                SDL_SetWindowTitle(win, (std::string(kWindowTitle) + " — navigateur de médias (Atari)").c_str());
                 dirty = false;
             }
             if (dirty && !(game && page == 0)) {
@@ -1172,7 +1173,7 @@ int main(int argc, char** argv) {
                 SDL_UpdateTexture(tex, nullptr, scr.pixels().data(), kScreenW * 4);
                 char title[256];
                 const auto& r = pack.rooms()[v.room];
-                std::snprintf(title, sizeof title, "Maupiti Island — lieu %d/%d (archive %02d) — palette %c — texte %d — voix %s",
+                std::snprintf(title, sizeof title, "%s — lieu %d/%d (archive %02d) — palette %c — texte %d — voix %s", kWindowTitle,
                               v.room + 1, nrooms, r.atari_archive, "ABC"[v.lighting], v.text,
                               v.voice ? (audio.ok() ? "oui" : "indisponible") : "non");
                 SDL_SetWindowTitle(win, title);

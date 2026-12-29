@@ -53,7 +53,7 @@ Les textes, la musique et les bruitages restent ceux de l'Atari. Quelques répli
    [lankhor.net](https://lankhor.net/), le site consacré aux jeux Lankhor :
    [page de téléchargement de *Maupiti Island*](https://www.lankhor.net/jeux.php?jeu=16&menu=tele), rubriques « Version Atari ST »
    et « Téléchargement du manuel ».
-2. **Récupérer le portage** : décompresser `Maupiti.zip`, disponible dans les
+2. **Récupérer le portage** : décompresser `Maupiti-<version>.zip`, disponible dans les
    [versions publiées](https://github.com/leorse/maupiti/releases), ou [le compiler](#compiler).
 3. **Mettre le zip du jeu Atari, sans le décompresser, dans le dossier `data/maupiti`.**
 4. **Lancer `maupiti.exe`.** Au premier lancement, il extrait ce qu'il lui faut ; les disquettes ne servent plus ensuite.
@@ -90,7 +90,7 @@ Avec [MSYS2](https://www.msys2.org/), dans son terminal **MINGW64** :
 pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-make mingw-w64-x86_64-SDL2
 cd engine
 mingw32-make            # engine/build/maupiti.exe
-mingw32-make dist-zip   # dist/Maupiti.zip : le paquet à distribuer, sans donnée du jeu original
+mingw32-make dist-zip   # dist/Maupiti-<version>.zip : le paquet à distribuer, sans donnée du jeu original
 ```
 
 | Dossier | Contenu |

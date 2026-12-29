@@ -7,6 +7,8 @@
 #include <stdexcept>
 #include <vector>
 
+#include "version.hpp"
+
 namespace maupiti {
 
 namespace {
@@ -73,7 +75,7 @@ std::u32string decode(const std::string& s) {
 
 GameWindow open_game_window() {
     GameWindow w;
-    w.win = SDL_CreateWindow("Maupiti Island", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+    w.win = SDL_CreateWindow(kWindowTitle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                              kScreenW * 3, kScreenH * 3 * 6 / 5, SDL_WINDOW_RESIZABLE);
     if (w.win) w.ren = SDL_CreateRenderer(w.win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC | SDL_RENDERER_TARGETTEXTURE);
     if (!w.ren) throw std::runtime_error(SDL_GetError());
