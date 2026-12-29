@@ -9,9 +9,7 @@ namespace {
 
 constexpr int kFirstHour = 20;                      // première ligne des tables horaires (31.01 à 10:00)
 constexpr int kNarration = 314;                     // textes de narration : valeur v (à partir de 1) = texte 314 + v
-constexpr int kEndings = 797;                       // textes de fin
 constexpr int kObjects = 234;                       // noms des objets
-constexpr int kReplies = 1137;                      // répliques
 
 // Réponses des verbes : premier bloc de la série [nombre par lieu][zones][texte par défaut][textes], pour les
 // zones des meubles puis pour celles du fond (0 : le verbe les ignore)
@@ -50,6 +48,11 @@ int LogicTables::byte(int n, int i) const {
 int LogicTables::word(int n, int i) const {
     const auto b = block(n);
     return i >= 0 && 2 * i + 1 < static_cast<int>(b.size()) ? b[2 * i] << 8 | b[2 * i + 1] : -1;
+}
+
+int LogicTables::beyond(int n, int i) const {
+    const size_t at = n < static_cast<int>(starts_.size()) ? starts_[n] + static_cast<size_t>(std::max(i, 0)) : data_.size();
+    return at < data_.size() ? data_[at] : 0;
 }
 
 std::array<int, 2> LogicTables::section(int counts, int k) const {
@@ -96,6 +99,18 @@ std::vector<LogicTables::Danger> LogicTables::dangers(int room) const {
     return out;
 }
 
+std::vector<LogicTables::Noise> LogicTables::noises(int half_hour) const {
+    const auto [at, n] = section(0xED, half_hour - kFirstHour);
+    std::vector<Noise> out;
+    for (int i = at; i < at + n; ++i) {
+        const auto [first, count] = section(0xEF, i);
+        Noise noise{word(0xEE, i), {}};
+        for (int k = first; k < first + count; ++k) noise.rooms.push_back(byte(0xF0, k));
+        out.push_back(std::move(noise));
+    }
+    return out;
+}
+
 // --- lieux ---
 
 LogicTables::Exit LogicTables::exit(int room, int line) const {
@@ -118,13 +133,17 @@ LogicTables::ScreenExit LogicTables::screen_exit(int room, int zone) const {
     return {-1, word(0x115, 0)};
 }
 
-int LogicTables::door_key(int room, int zone, int half_hour) const {
-    for (int i = 0; byte(0x1B2, 0) != 0xFF && i <= byte(0x1B2, 0); ++i)
-        if (byte(0x1B3, i) == room && byte(0x1B4, i) == zone && half_hour >= byte(0x1B5, i) &&
-            half_hour <= byte(0x1B6, i))
-            return byte(0x1B7, i);
+int LogicTables::key_in(int table, int room, int zone, int half_hour) const {
+    // [nombre - 1][lieux][zones][de][à][clefs]
+    for (int i = 0; byte(table, 0) != 0xFF && i <= byte(table, 0); ++i)
+        if (byte(table + 1, i) == room && byte(table + 2, i) == zone && half_hour >= byte(table + 3, i) &&
+            half_hour <= byte(table + 4, i))
+            return byte(table + 5, i);
     return -1;
 }
+
+int LogicTables::door_key(int room, int zone, int half_hour) const { return key_in(0x1B2, room, zone, half_hour); }
+int LogicTables::box_key(int room, int zone, int half_hour) const { return key_in(0x1B8, room, zone, half_hour); }
 
 int LogicTables::replacement(int room, int zone) const {
     const auto [at, n] = section(0x1AF, room - 1);
@@ -133,11 +152,11 @@ int LogicTables::replacement(int room, int zone) const {
     return zone;
 }
 
-std::vector<LogicTables::ZoneChange> LogicTables::closing(int room, int zone) const {
-    const auto [at, n] = section(0x189, room - 1);
+std::vector<LogicTables::ZoneChange> LogicTables::effects(Effect action, int room, int zone) const {
+    const auto [at, n] = section(action, room - 1);
     std::vector<ZoneChange> out;
     for (int i = at; i < at + n; ++i)
-        if (byte(0x18A, i) == zone) out.push_back({room, byte(0x18B, i), byte(0x18C, i)});
+        if (byte(action + 1, i) == zone) out.push_back({room, byte(action + 2, i), byte(action + 3, i)});
     return out;
 }
 
@@ -149,10 +168,10 @@ std::vector<std::vector<Rect>> LogicTables::zones(int room, bool scenery) const 
     // x1, x2 de ses rectangles, puis les paires y1, y2 (cases de 8 points, origine 4, 12)
     int base = 0;
     for (int z = 0; z < byte(n, 0); ++z) {
-        const int count = std::max(0, byte(n, z + 1));
+        const int count = beyond(n, z + 1);
         auto& rects = out.emplace_back();
         for (int r = 0; r < count; ++r) {
-            auto cell = [&](int k) { return byte(n + 1, base + k); };
+            auto cell = [&](int k) { return beyond(n + 1, base + k); };
             rects.push_back({4 + 8 * cell(2 * r), 12 + 8 * cell(2 * count + 2 * r), 11 + 8 * cell(2 * r + 1),
                              19 + 8 * cell(2 * count + 2 * r + 1)});
         }
@@ -180,6 +199,32 @@ std::vector<LogicTables::Reply> LogicTables::replies(Verb v, int room, bool scen
 int LogicTables::default_text(Verb v, bool scenery) const {
     const int b = kReplyBlocks[static_cast<int>(v)][scenery ? 1 : 0];
     return b ? kNarration + word(b + 2, 0) : -1;
+}
+
+LogicTables::Answer LogicTables::reply(Verb v, bool scenery, int room, int zone) const {
+    const int b = kReplyBlocks[static_cast<int>(v)][scenery ? 1 : 0];
+    const auto [at, n] = section(b, room - 1);
+    for (int i = at; zone >= 0 && i < at + n; ++i)
+        if (byte(b + 1, i) == zone) return {word(b + 3, i), i};
+    return {word(b + 2, 0), -1};
+}
+
+int LogicTables::refusal(Refusal action, int room, int zone) const {
+    const auto [at, n] = section(action, room - 1);
+    for (int i = at; zone >= 0 && i < at + n; ++i)
+        if (byte(action + 1, i) == zone) return beyond(action + 2, 2 * i) << 8 | beyond(action + 2, 2 * i + 1);
+    return -1;
+}
+
+int LogicTables::openable(int room, int zone) const {
+    // la zone montrée peut en remplacer une autre (porte ouverte à la place de la porte fermée) : c'est celle-ci
+    const auto [from, count] = section(0x1AF, room - 1);
+    for (int i = from; zone >= 0 && i < from + count; ++i)
+        if (byte(0x1B1, i) == zone) { zone = byte(0x1B0, i); break; }
+    const auto [at, n] = section(0x129, room - 1);
+    for (int i = 0; zone >= 0 && i < n; ++i)
+        if (byte(0x12A, at + i) == zone) return i;
+    return -1;
 }
 
 std::vector<int> LogicTables::openables(int room) const {
@@ -212,11 +257,59 @@ std::vector<LogicTables::Takeable> LogicTables::takeables(int room) const {
     return out;
 }
 
-bool LogicTables::readable(int room, int zone) const {
-    if (byte(0x1D7, 0) == 0xFF) return false;
-    for (int i = 0; i <= byte(0x1D7, 0); ++i)
-        if (byte(0x1D8, i) == room && byte(0x1D9, i) == zone) return true;
-    return false;
+LogicTables::Document LogicTables::document(int room, int zone) const {
+    for (int i = 0; byte(0x1D7, 0) != 0xFF && i <= byte(0x1D7, 0); ++i)
+        if (byte(0x1D8, i) == room && byte(0x1D9, i) == zone) {
+            const int text = word(0x1DB, i);
+            return {byte(0x1DA, i), text == 0xFFFF ? -1 : text};
+        }
+    return {-1, -1};
+}
+
+bool LogicTables::readable(int room, int zone) const { return document(room, zone).image >= 0; }
+
+int LogicTables::money(int object) const {
+    for (int i = 0; i <= word(0x14C, 0); ++i)
+        if (word(0x14D, i) == object) return word(0x14E, i);
+    return 0;
+}
+
+int LogicTables::observation(int room, int half_hour, bool hidden) const {
+    const int b = hidden ? 0x0C : 0x0B;             // triplets lieu, demi-heure, texte
+    for (int i = 0; byte(b, i) >= 0; i += 3)
+        if (byte(b, i) == room && byte(b, i + 1) == half_hour) return byte(b, i + 2);
+    return -1;
+}
+
+std::vector<LogicTables::Lesson> LogicTables::lessons(int list, int key, int detail) const {
+    // [nombre - 1][clés][détails, si la liste en a][1 : question, 0 : sujet][n°]
+    std::vector<Lesson> out;
+    const int kind = list + (detail == -1 ? 2 : 3);
+    for (int i = 0; i <= byte(list, 0); ++i)
+        if (word(list + 1, i) == (key & 0xFFFF) && (detail == -1 || byte(list + 2, i) == detail))
+            out.push_back({byte(kind, i) == 1, byte(kind + 1, i)});
+    return out;
+}
+
+std::vector<LogicTables::Clue> LogicTables::reply_clues(int reply) const {
+    std::vector<Clue> out;
+    for (int i = 0; i < 6; ++i)
+        if (word(0x1D0, i) == reply) out.push_back({i, byte(0x1D1, i)});
+    return out;
+}
+
+std::vector<LogicTables::Clue> LogicTables::object_clues(int object) const {
+    std::vector<Clue> out;
+    for (int i = 0; i < 16; ++i)
+        if (word(0x1D2, i) == object) out.push_back({6 + i, byte(0x1D3, i)});
+    return out;
+}
+
+std::vector<LogicTables::Clue> LogicTables::text_clues(int text, int kind) const {
+    std::vector<Clue> out;
+    for (int i = 0; i < 6; ++i)
+        if (word(0x1D4, i) == text && byte(0x1D5, i) == kind) out.push_back({i, byte(0x1D6, i)});
+    return out;
 }
 
 int LogicTables::room_text(int room) {
@@ -283,6 +376,66 @@ void LogicTables::read_rules() {
             }
         }
     }
+}
+
+std::vector<int> LogicTables::quiz() const {
+    std::vector<int> out;
+    for (int k = 0; k <= byte(0x1F9, 0); ++k) out.push_back(byte(0x1F9, k + 1));
+    return out;
+}
+
+LogicTables::QuizQuestion LogicTables::quiz_question(int question) const {
+    const int k = question - 1;
+    QuizQuestion q{{}, byte(0x1FF, k), byte(0x200, k), -1, -1};
+    const auto [at, n] = section(0x201, byte(0x1FE, k));
+    for (int i = at; i < at + n; ++i) q.answers.push_back(byte(0x202, i));
+    int node = 0;
+    while (node <= byte(0x1FA, 0) && byte(0x1FB, node) != question) ++node;
+    auto next = [&](int block) { const int v = byte(block, node); return v == 0xFF ? -1 : v; };
+    q.if_right = next(0x1FC);
+    q.if_wrong = next(0x1FD);
+    return q;
+}
+
+std::vector<int> LogicTables::rules_of(int question, int key) const {
+    std::vector<int> out;
+    int first = 0;
+    for (int q = 1; q < question; ++q) first += byte(kRuleHeader[q], 0) + 1;
+    const int h = kRuleHeader[question];
+    for (int r = 0; r <= byte(h, 0); ++r)
+        if (word(h + 1, r) == key) out.push_back(first + r);
+    return out;
+}
+
+std::optional<LogicTables::RuleStep> LogicTables::rule_step(int question, int rule, int stage) const {
+    const int h = kRuleHeader[question];
+    for (int q = 1; q < question; ++q) rule -= byte(kRuleHeader[q], 0) + 1;
+    if (stage >= 3 || byte(h, 1 + rule) <= stage) return std::nullopt;
+    int rank = 0, count = 0;                        // les étapes ne listent que les règles qui en ont autant
+    for (int r = 0; r <= byte(h, 0); ++r) {
+        if (byte(h, 1 + r) <= stage) continue;
+        ++count;
+        rank += r < rule;
+    }
+    const int b = h + 2 + 2 * stage;
+    return RuleStep{byte(b, rank), word(b + 1, rank), word(b + 1, count + rank), byte(kRulePressure[question] + stage, rank),
+                    word(b + 1, 2 * count + rank)};
+}
+
+int LogicTables::question_rank(int question, int key) const {
+    int first = 0;
+    for (int q = 1; q < question; ++q) first += word(0x116 + q, 0) + 1;
+    if (question >= 1 && question <= 5)
+        for (int i = 0; i <= word(0x116 + question, 0); ++i)
+            if (word(0x116 + question, 1 + i) == key) return first + i;
+    return -1;
+}
+
+bool LogicTables::likes(int person, int object) const {
+    const auto [at, n] = section(0x130, person);
+    for (int i = at; i < at + n; ++i)
+        if (byte(0x131, i) == object) return true;
+    return false;
 }
 
 // --- écran ---

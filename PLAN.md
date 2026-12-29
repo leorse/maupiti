@@ -10,7 +10,7 @@ Chaque étape produit un résultat vérifiable avant de passer à la suivante.
 | 3 | Décodage des données Atari et comparaison PC / Atari | **fait** : images, textes, polices, sons numérisés, musique (pilote son et formats, docs/architecture.md §12) |
 | 4 | Compréhension de la logique du jeu | **en cours** : architecture, API moteur, démarrage, interrogatoires complets (matrices, « Argumenter », objets : 445/450 répliques attribuées) ; reste la décompilation du reste de la logique Pascal (déplacements, objets, événements, fins) |
 | 5 | Squelette du moteur C++20 / SDL | **fait** (visionneuse : lieux, éclairages, cadre, textes) |
-| 6 | Reprogrammation du jeu, morceau par morceau | **en cours, jouable** : moteur hybride (logique PC d'origine exécutée par un 8086 intégré) ; la plupart des services graphiques écrits avec les graphismes Atari ; animations des décors faites ; reste transitions, police Atari (voir « État de l'adaptation ») |
+| 6 | Reprogrammation du jeu, morceau par morceau | **en cours, jouable** : logique entièrement en C++, données des seules disquettes Atari (étape 8) ; reste les transitions (voir « État de l'adaptation ») |
 | 7 | Son : **musique et bruitages Atari** (demande explicite), nouvelles voix | **en cours** : pilote son Atari émulé ; ambiances des lieux, séquences horaires, jingles, bruitage de fouille déclenchés comme le moteur Atari ; voix des personnages (OGG) ; bruitages d'ambiance relancés par les animations ; reste quelques services son |
 | 8 | Finitions (options, sous-titres, filtres) | à faire |
 | 9 | Distribution (exe + assistant d'extraction) | **en cours** : extraction par le moteur au premier lancement ; reste l'exécutable distribuable |
@@ -31,8 +31,8 @@ Chaque étape produit un résultat vérifiable avant de passer à la suivante.
 
 ## État de l'adaptation (23 décembre 2026)
 
-Le moteur (`engine/build/maupiti.exe`) lance une nouvelle partie et se joue. La logique est celle du jeu PC
-d'origine, exécutée telle quelle ; le moteur réécrit les services de `maup.exe` (affichage, son, souris) avec
+Le moteur (`engine/build/maupiti.exe`) lance une nouvelle partie et se joue. (Au 23 décembre, la logique était
+celle du jeu PC, exécutée telle quelle ; elle est réécrite en C++ depuis, voir l'étape 8.) Le moteur réécrit les services de `maup.exe` (affichage, son, souris) avec
 les graphismes et les sons de la version Atari ST. Détail des services : `docs/architecture.md` §14.
 
 ### Fait
@@ -75,7 +75,7 @@ les graphismes et les sons de la version Atari ST. Détail des services : `docs/
   (16) approximatif.
 * **Pauses de la logique** (services 49 et 51) ignorées : certaines séquences défilent trop vite.
 * **Principe (décision du 23 décembre 2026)** : comportement identique à la version Atari ; la version PC n'est plus
-  une référence. Le moteur exécute encore la logique PC : chaque service doit reproduire ce que fait l'Atari.
+  une référence. Chaque service doit reproduire ce que fait l'Atari.
 * **Texte à l'écran**
   * Autres écrans de texte à comparer avec l'Atari (menus, panneaux, lettre).
   * Chevauchement dans le menu des questions.
@@ -154,7 +154,16 @@ But : les seules disquettes Atari, sans fichier PC ni émulation (logique 8086, 
 * **Fait** : état de départ (archive 23), temps et éclairage (l'unité est la demi-heure : la nuit tombait trop tôt),
   lecture de toutes les tables de la logique (archive 9), mode de test (F9, voir `engine/README.md`) ;
   déplacements (`engine/src/travel.cpp` : menu « Aller », choix sur écran, portes à clef, marée, objets volés,
-  tiroirs laissés ouverts), comparés à l'original sur 614 trajets, sans différence.
-* **Reste** : actions, objets et inventaire ; emplois du temps et filature ; interrogatoires ; énigmes,
-  dangers, fins et questionnaire ; textes lus sur l'Atari ; pilote de son ; puis retrait des émulateurs et des
+  tiroirs laissés ouverts), comparés à l'original sur 614 trajets, sans différence ;
+  actions, objets, inventaire, fouille et bénitiers (`actions.cpp`, `search.cpp`, `events.cpp`), comparés de même ;
+  éléments animés et sprites mobiles du décor (entrée 3, types 0, 2, 6, 10 et 14) ;
+  emplois du temps, événements de chaque demi-heure, panneau de droite (`schedule.cpp`) et filatures (`tail.cpp`),
+  comparés de même ;
+  interrogatoires (`talk.cpp`), comparés de même, règle par règle ;
+  énigmes, dangers, piano, questionnaire et fins (`endings.cpp`), comparés de même ;
+  barre de menus (ouverture au survol) et sauvegarde au format Atari (`menus.cpp`), comparés de même ;
+  dessin des lieux (`scene.cpp`), documents et messages codés (`documents.cpp`), comparés de même ;
+  démarrage (`startup.cpp`), textes, tables et images lus sur les seules disquettes Atari : le jeu n'a plus besoin de la
+  version PC ni du 8086, gardés pour les contrôles.
+* **Reste** : bouche des personnages qui parlent ; pilote de son ; puis retrait des émulateurs et des
   fichiers PC.

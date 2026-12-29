@@ -46,9 +46,9 @@ struct GameState {
     std::array<uint8_t, 15> questions{};            // questions proposées (liste 0x105)
     std::array<uint8_t, 20> subjects{};             // sujets de conversation (liste 0x106)
     std::array<uint8_t, 37> slots{};                // tranches horaires des emplois du temps (liste 0x107)
-    int16_t threat = 0;                             // compte à rebours (caisson)
+    int16_t threat = 0;                             // feuille du piano imprimée : demi-heures avant d'être tué (31 janvier), -1 : sans danger (1er février)
     int16_t money = 0;
-    int16_t clues = 0, clues_midnight = 0;          // pourcentage d'indices, et sa valeur à minuit
+    int16_t clues = 0, clues_shown = 0;             // pourcentage d'indices, et celui affiché (revu aux heures justes)
     std::array<uint8_t, 28> clue_seen{};            // indices déjà comptés
     std::array<int16_t, 55> takeables{};            // objets visibles : 0 présent, 1 absent, 2 pris
     std::array<uint8_t, 8> visits_done{};           // changements d'objets à l'entrée d'un lieu, déjà faits
@@ -66,11 +66,16 @@ struct GameState {
     static GameState from_atari(std::span<const uint8_t> arc23);
     static GameState from_logic(std::span<const uint8_t> d);
     std::vector<uint8_t> to_logic() const;
+    static constexpr size_t kAtariSize = 0xBF2;     // sauvegarde de l'Atari
+    std::vector<uint8_t> to_atari() const;
 
     // Amène l'état au moment `t` comme si le joueur avait attendu ailleurs : objets que les personnages
     // déplacent, zones qui changent (version Atari : traitement de chaque demi-heure). L'état ne peut
     // qu'avancer.
     void advance_to(GameTime t, const LogicTables& tables);
+    // Objets que les personnages déplacent à cette demi-heure ; rend le nombre de ceux qui manquent parce que le
+    // joueur les a pris
+    int move_items(const LogicTables& tables);
     // Entrée dans le lieu courant : objets qui y apparaissent ou en disparaissent à cette heure. Rend le nombre
     // de ceux qui manquent parce que le joueur les a pris : il est démasqué
     int enter_room(const LogicTables& tables);
@@ -79,6 +84,15 @@ struct GameState {
     void set_tide();                                // bassin : chemin de la statue ouvert ou non selon la marée
     void reset_jar(int jar);                        // reprend ce qui est posé dans le bénitier 1 ou 2
     bool carries(int object) const;                 // en main ou dans le sac
+    bool free_hand();                               // range dans le sac l'objet tenu ; faux si le sac est plein
+    void take_from_bag(int slot);                   // échange avec la main, puis tasse le sac
+    template <class Changes> void apply(const LogicTables& tables, const Changes& zones);   // LogicTables::ZoneChange
+    void learn(const LogicTables& tables, int list, int key, int detail = -1);
+    void read_text(const LogicTables& tables, int text, int kind);     // indices donnés par un texte affiché     // questions et sujets (LogicTables::lessons)
+    void find_clues(const LogicTables& tables, int object);       // indices donnés par un objet
+    void hear(const LogicTables& tables, int reply);              // … et par une réplique
+    // Change une zone et un objet visible : rangs dans zone_on et takeables, -1 : rien
+    void change(int on, int off, int show, int hide);
 
     // Zone du lieu courant sous ce point de l'écran (-1 : aucune) ; les zones inactives du mobilier sont ignorées
     int zone_at(const LogicTables& tables, int x, int y, bool scenery) const;

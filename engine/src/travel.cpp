@@ -4,31 +4,16 @@
 #include <algorithm>
 
 #include "game.hpp"
+#include "logic/legacy.hpp"
 
 namespace maupiti {
 
+using namespace legacy;
+
 namespace {
-
-// fonctions de la logique d'origine encore appelées
-constexpr uint16_t kLeaveHiding = 0x24C4;           // sort de sa cachette
-constexpr uint16_t kClearText = 0x0BCB;             // efface la ligne de texte
-constexpr uint16_t kEnergy = 0x069E;                // change la forme (et son texte dans le panneau)
-constexpr uint16_t kClock = 0x38DE;                 // fait avancer l'heure : événements, présents, panneau
-constexpr uint16_t kDrawRoom = 0x41CB;
-constexpr uint16_t kMessage = 0x0AE7;
-constexpr uint16_t kClueAt = 0x03B4;                // question ou sujet découvert en regardant un endroit
-
-// variables de la logique d'origine (DS)
-constexpr int kMouseX = 0x6E, kMouseY = 0x70, kLastX = 0x72, kLastY = 0x74, kFurniture = 0x78, kScenery = 0x7A;
-constexpr int kClockDebt = 0x6C;                    // temps à ajouter à l'horloge, 60 = 5 minutes
-constexpr int kCursor = 0x8A;
-constexpr int kRightClickUsed = 0x130, kEnd = 0x133, kGameOver = 0x134, kKnockedOut = 0x135;
-constexpr int kOwnerHere = 0x137;                   // le joueur est chez quelqu'un, qui est là
-constexpr int kEndText = 0x76, kEndKind = 0x86;
 
 constexpr int kDrowned = 0x40, kThiefCaught = 0x3A;  // fins de partie (textes)
 constexpr int kDoorLocked = 0x67;
-constexpr int kKeepCursor = 0xFFFF;
 
 }  // namespace
 
@@ -52,41 +37,47 @@ void Game::set_cursor(int shape, int speed) {
     call_service(12, {0, shape, 0, speed});
 }
 
-logic::Task<> Game::message(int text) {
-    co_await bridge_.call(kMessage, {3, 2, text, 1});
-}
-
-// Attend que le joueur montre un endroit du décor ; le temps passe pendant ce temps
-logic::Task<> Game::pick_zone() {
-    set_cursor(1, 5);
+// Attend que le joueur montre un endroit du décor ; le temps passe pendant ce temps. Rend vrai si c'est le coin de
+// l'écran où sont posés les objets.
+logic::Task<bool> Game::pick_zone(Pick what) {
+    if (what == Pick::Lens) set_cursor(2, 50);
+    else set_cursor(1, 5);
     logic::Host::Input in;
     while (true) {
         in = host_.read_input();
         if (in.button == 2 && ds8(kRightClickUsed)) in.button = 0;
         set_ds16(kMouseX, in.x);
         set_ds16(kMouseY, in.y);
-        co_await bridge_.call(kClock, {0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0});
+        clock({.hourly = true, .full_dial = true, .shown = true, .energy = true, .energy_shown = true,
+                        .extras = true, .noises = true});
         if (in.button || ds8(kEnd)) break;
         co_await bridge_.next_slice();
     }
-    if (ds8(kEnd)) co_return;
+    if (ds8(kEnd)) co_return false;
+    if (what == Pick::Lens) { in.x += 6; in.y += 6; }                       // centre de la loupe
     if (in.button == 2) { in.x = ds16(kLastX); in.y = ds16(kLastY); }       // bouton droit : même endroit
     set_ds16(kMouseX, in.x);
     set_ds16(kMouseY, in.y);
     const GameState s = live();
-    const int zone = s.zone_at(pack_.tables(), in.x, in.y, false);
+    const bool furniture = what != Pick::Background;
+    const int zone = furniture ? s.zone_at(pack_.tables(), in.x, in.y, false) : -1;
     set_ds16(kFurniture, zone);
     set_ds16(kScenery, zone < 0 ? s.zone_at(pack_.tables(), in.x, in.y, true) : -1);
-    co_await bridge_.call(kClueAt, {s.room, zone, 0x1CB});
+    if (furniture) {
+        GameState seen = s;
+        seen.learn(pack_.tables(), 0x1CB, s.room, zone);
+        set_live(seen);
+    }
     set_ds16(kLastX, in.x);
     set_ds16(kLastY, in.y);
+    co_return in.x > 0x109 && in.y > 0xB4;
 }
 
 // Ce que le départ déclenche : la herse du puits retombe, la marée noie, les bénitiers se remettent en place
 void Game::leave_room(GameState& s, int to) {
     if (s.room == 16 && to == 10 && s.exits_open[15] == 2) {
-        call_service(50, {1});
-        call_service(51, {10});
+        call_service(50, {0, 1});
+        call_service(51, {0, 10});
         s.exits_open[15] = 1;
     }
     if (s.room == 10 && to == 16 && !low_tide(s.half_hour)) end_with(1, kDrowned);
@@ -96,7 +87,7 @@ void Game::leave_room(GameState& s, int to) {
 
 logic::Task<> Game::travel(int exit) {
     const LogicTables& tables = pack_.tables();
-    co_await bridge_.call(kLeaveHiding);
+    leave_hiding();
     if (ds8(kOwnerHere)) co_return;
 
     GameState s = live();
@@ -111,29 +102,29 @@ logic::Task<> Game::travel(int exit) {
     if (way.kind == LogicTables::Exit::Room) set_cursor(5, 4);
     else if (way.kind == LogicTables::Exit::Death) end_with(1, way.room);
     else if (way.kind == LogicTables::Exit::OnScreen) {
-        call_service(51, {15});
+        call_service(51, {0, 15});
         co_await pick_zone();
         if (ds8(kEnd)) co_return;
         s = live();
         const int zone = ds16(kFurniture);
         const int key = tables.door_key(s.room, s.reachable(tables, s.room, zone), s.half_hour);
-        if (key >= 0 && !s.carries(key)) { co_await message(kDoorLocked); co_return; }
+        if (key >= 0 && !s.carries(key)) { message(kDoorLocked); co_return; }
         const LogicTables::ScreenExit to = tables.screen_exit(s.room, zone);
-        if (to.room < 0) { co_await message(to.text); co_return; }
+        if (to.room < 0) { message(to.text); co_return; }
         s.room = static_cast<int16_t>(to.room);
         set_live(s);
     }
     if (ds8(kEnd)) co_return;
 
     call_service(22, {});                           // cache le curseur
-    co_await bridge_.call(kClearText);
-    co_await bridge_.call(kEnergy, {-(way.duration / 96), 0, 0, 1, 0});
+    clear_text();
+    change_energy(-(way.duration / 96), true);
     s = live();
     const int missing = s.enter_room(tables);
     set_live(s);
     for (int k = 0; k < missing; ++k) end_with(1, kThiefCaught + host_.random(0, 2));
     if (!ds8(kEnd)) {
-        co_await bridge_.call(kClock, {1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0});
+        clock({.now = true, .full_dial = true});
         s = live();
         s.set_tide();
         set_live(s);
@@ -155,7 +146,7 @@ logic::Task<> Game::travel(int exit) {
             set_live(s);
         }
     }
-    co_await bridge_.call(kDrawRoom, {s.room - 1, 0, 0, ds8(kOwnerHere) ? kKeepCursor : 0, 0, 1, 1});
+    draw_room(ds8(kOwnerHere) ? Reveal::None : Reveal::Room);
 }
 
 }  // namespace maupiti

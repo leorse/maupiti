@@ -1,6 +1,6 @@
 // Pont entre la logique d'origine et sa réécriture : une fonction de MAUPITI1.EXE est remplacée par une coroutine
-// C++, qui peut encore appeler des fonctions d'origine (call) ou rendre la main jusqu'à la tranche d'exécution
-// suivante (next_slice). Disparaîtra avec l'émulateur.
+// C++, qui rend la main jusqu'à la tranche d'exécution suivante (next_slice). Le jeu, lui, n'a qu'une tâche (run) et
+// avance sans la logique d'origine (step) ; les remplacements ne servent plus qu'aux contrôles.
 #pragma once
 
 #include <coroutine>
@@ -75,8 +75,17 @@ public:
     Bridge(const Bridge&) = delete;
     Bridge& operator=(const Bridge&) = delete;
 
+    // Tâche du jeu, seule en scène ; step : une tranche, faux quand elle est finie
+    void run(Task<> task);
+    bool step();
+
     // Remplace la fonction (appel proche, segment 0) à cette adresse
     void replace(uint16_t address, std::function<Task<>()> routine);
+    // … et si elle reçoit des paramètres (mots, dans l'ordre où ils sont empilés ; elle les retire de la pile)
+    void replace(uint16_t address, int words, std::function<Task<>(std::vector<int>)> routine);
+
+    // Remplace une fonction lointaine vide de la version PC (3 octets, un paramètre de 32 bits)
+    void fill_stub(uint32_t address, std::function<void(int)> action);
 
     struct Wait {                                   // attente : fin d'un appel, ou tranche suivante
         Bridge& b;
@@ -84,18 +93,23 @@ public:
         void await_suspend(std::coroutine_handle<> h) { b.frames_.back().waiting = h; }
         uint32_t await_resume() const { return b.result_; }
     };
-    // Appelle une fonction d'origine ; paramètres dans l'ordre où elle les reçoit. Rend DX:AX.
-    Wait call(uint16_t address, std::initializer_list<int> args = {});
     Wait next_slice();
 
 private:
     struct Frame {
         Task<> task;
+        int words;                                  // paramètres à retirer de la pile au retour
         std::coroutine_handle<> waiting;
     };
     Host& host_;
-    std::map<uint16_t, std::function<Task<>()>> routines_;
+    struct Routine {
+        int words;
+        std::function<Task<>(std::vector<int>)> run;
+    };
+    std::map<uint16_t, Routine> routines_;
+    std::map<uint32_t, std::function<void(int)>> stubs_;
     std::vector<Frame> frames_;
+    bool alone_ = false;                            // tâche lancée par run
     uint16_t back_ = 0;                             // adresse de retour des fonctions appelées
     uint32_t result_ = 0;
     void trap(uint8_t n);

@@ -1,4 +1,4 @@
-// Lecture du dossier de données préparé par extract.cpp (ou tools/build_pack.py).
+// Lecture du dossier de données préparé par extract.cpp.
 #pragma once
 
 #include <array>
@@ -28,6 +28,7 @@ struct Anim {
     std::vector<Entry> program;
     std::vector<uint16_t> tables;
     int x = 0, y = 0, width = 0, height = 0; // position et taille à l'écran
+    int slot = 0;                            // rang dans l'entrée 3, sprites compris (bit de Room::movers)
     const Image* work = nullptr;             // espace de travail (320 pixels de large), dans Room::workspaces
     // pixel (x, y) de l'image de décalage `v` (valeur de table)
     uint8_t pixel(unsigned v, int x, int y) const {
@@ -38,19 +39,41 @@ struct Anim {
     }
 };
 
+// Sprite du décor (entrée 3, types 2, 6 et 10 ; Atari $12A10) : 16 points de large, il suit un parcours
+struct RoomSprite {
+    static constexpr int kMarker = 0xFFFE;   // `delay` d'une entrée qui termine un segment
+    struct Step {
+        int delay = 0;                       // trames entre deux images
+        int table = 0, start = -1;           // images : début de la table, 1re image (-1 : garder le rang courant)
+        int dx = 0, dy = 0, count = 0;       // déplacement, nombre de déplacements - 1
+        int period = 0;                      // images entre deux déplacements
+    };
+    struct Frame { int row = 0, sound = 0; };        // 1re ligne dans `rows` (-1 : fin de table), piste d'ambiance + 1
+    bool loops = false;                      // recommence en fin de parcours (sinon disparaît)
+    int x = 0, y = 0, height = 0, slot = 0;
+    std::vector<Step> path;
+    std::vector<Frame> frames;
+    std::shared_ptr<const std::vector<std::array<uint8_t, 16>>> rows;    // images à la suite ; 16 = transparent
+};
+
 struct Room {
     int id = 0;
     int atari_archive = 0;
-    std::string pc_node;                     // lieu PC correspondant ("-" si aucun)
     Image image;                             // décor ; sa palette intégrée = palette C
     Palette pal_a{}, pal_b{};                // palettes A (vérifiée sur capture Atari) et B
     std::vector<Image> sprites;
-    std::vector<Image> patches;              // zones réservées Atari remplies avec le décor PC (rooms/NN_patch.bin)
     // animations du lieu (entrée 3 de l'archive Atari, pack/atari) : pour chacune, ses images, déjà placées
     // (visionneuse)
     std::vector<std::vector<Image>> anims;
     std::vector<Anim> programs;              // les mêmes avec leur programme, exécuté par le jeu
     std::vector<std::unique_ptr<Image>> workspaces;
+    std::vector<RoomSprite> walkers;         // sprites qui se déplacent (oiseaux, gouttes, animaux…)
+    std::vector<uint8_t> front;              // 320x200, 1 : premier plan, cache animations et sprites (vide : aucun)
+    // éléments mobiles (portes secrètes, grilles, lumières) : pour chacun, ses animations (bit n = programs[n]),
+    // et ses changements d'état selon l'heure (0 fermé, 1 ouvert ; + 2 : en montrant le mouvement)
+    std::vector<unsigned> movers;
+    struct Move { int half_hour, mover, state; };
+    std::vector<Move> moves;
 };
 
 
@@ -87,7 +110,7 @@ private:
     std::vector<std::vector<uint8_t>> texts_;
     std::vector<Image> frame_;
     Image menubar_, title_;
-    std::vector<std::pair<int, int>> lieux_;   // (ressource, lieu du paquet)
+    std::vector<std::pair<int, int>> lieux_;   // (ressource, lieu du paquet), d'après la table du chargeur
     GameState start_;
     LogicTables tables_;
 };

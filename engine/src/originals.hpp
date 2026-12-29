@@ -1,5 +1,5 @@
-// Lecture des fichiers d'origine du jeu : disquettes Atari ST (.STX, format Lankhor) et version PC DOS.
-// Portage de tools/maupiti/atari/*.py, tools/maupiti/pc/container.py et tools/re/unlzexe.py ; formats décrits dans
+// Lecture des fichiers d'origine du jeu : disquettes Atari ST (.STX, format Lankhor).
+// Portage de tools/maupiti/atari/*.py, tools/re/unlzexe.py ; formats décrits dans
 // docs/formats.md. Toutes les fonctions lèvent std::runtime_error si les données sont incohérentes.
 #pragma once
 
@@ -32,22 +32,10 @@ struct Archives {
 };
 Archives read_archives(const Disk& disk1, const Disk& disk2);
 
-// --- version PC -------------------------------------------------------------------------------------------------
+// Décor d'un lieu : palettes A et B, puis image.
+bool is_room(View data);
 
-enum class Kind { Unknown, Container, Huf, Room, Images };
-
-// Nature d'un bloc de données (mêmes formats sur Atari et PC). Room : palettes A et B, puis décor.
-Kind classify(View data);
-
-struct Node {
-    std::string path;                     // ex. « G1/2/2/0 »
-    size_t offset = 0;                    // dans le fichier .CON
-    View data;                            // vue sur le fichier : il doit rester en mémoire
-    Kind kind = Kind::Unknown;
-    std::vector<Node> children;
-};
-Node parse_con(const std::string& name, View data);
-
+// Contrôles seulement : logique de la version PC, à laquelle la réécriture est comparée
 Bytes unlzexe(View exe);                  // exécutable LZEXE 0.91 -> image mémoire
 
 }  // namespace maupiti::originals

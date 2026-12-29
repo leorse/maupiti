@@ -55,10 +55,10 @@ des hypothèses tirées du code touché (fichiers, palette, son…).
 | 13 | 01C5A | 0x14 | 7 | ? accès fichier |
 | 14 | 03EAA | 0x18 | 41 | ? chargement / affichage d'image (fichier, palette) |
 | 15 | 05354 | 8 | 1 | ? |
-| 16 | 03C92 | 8 | 3 | ? chargement de lieu |
+| 16 | 03C92 | 8 | 3 | étourdissement (Atari `$FAA4`) : image dédoublée qui tourne et s'éteint, ou revient |
 | 17 | 038C6 | 0x18 | 7 | **attente d'action** (souris, clavier) |
 | 18 | 07AB8 | 0x24 | 1 | ? palette / fondu |
-| 19 | 027F7 | 4 | 1 | ? |
+| 19 | 027F7 | 4 | 1 | œil au beurre noir du personnage frappé (§ 17) |
 | 20 | 05D1F | 0x38 | 1 | ? texte + voix |
 | 21 | 055D1 | 8 | 29 | **nombre aléatoire** entre deux bornes |
 | 22 | 055EF | 0 | 84 | ? (le plus fréquent après la mémoire : boucle d'événements ?) |
@@ -76,9 +76,9 @@ des hypothèses tirées du code touché (fichiers, palette, son…).
 | 37 | 0385F | 0 | 83 | ? |
 | 38 | 01307 | 8 | 2 | taille d'une entrée dans une table d'offsets |
 | 39 | 01CCD | 0x18 | 14 | ? fichier |
-| 40-43 | 041D9… | | | ? chargements |
-| 44-50 | 07515… | 0-4 | 1-13 | **musique et bruitages** (chargement MUS.HUF / SND.HUF, lecture, arrêt) |
-| 51 | 08039 | 4 | 11 | ? son |
+| 40-43 | 041D9… | | | ? chargements ; 43 (Atari `$101CE`) : relecture d'une partie enregistrée par les auteurs, sans effet |
+| 44-50 | 07515… | 0-4 | 1-13 | **musique et bruitages** (chargement MUS.HUF / SND.HUF, lecture, arrêt) ; 44 (Atari `$B94C`) : air n du piano, banque 14 + n |
+| 51 | 08039 | 4 | 11 | attendre n trames |
 
 Ces 51 services forment la frontière à reproduire dans le nouveau moteur :
 la logique portée appellera les mêmes fonctions, en C++.
@@ -344,7 +344,26 @@ l'étape. L'écran de travail garde l'image de départ ; l'image courante est su
 pixels, là où l'écran montre encore l'image de départ (pas sous un menu). Le bruitage n'est déclenché que si
 l'animation se voit (pas sous la carte ou une lettre, dont la musique a remplacé la banque du lieu). Les animations sont limitées au rectangle du décor (sur l'Atari, le masque `$12EF2` protège l'interface : la mer de l'embarcadère, 80 pixels de large en x 192, déborderait sur le cadre).
 
+**Sprites mobiles : types 2, 6 et 10** (`$12A30`, `$12A24`, `$12A10` ; étape `$12D9A`, dessin `$10AC6`), chargés par
+`load_walkers` (pack.cpp), joués par `Game::walker_step`. Même en-tête que le type 0. Descripteur, en mots :
+
+    boucle (0 : disparaît en fin de parcours), haut, droite, bas, x, y, largeur - 1, hauteur - 1
+    parcours : [délai, table, 1re image (0 : garder le rang), dx, dy, nombre - 1, images par déplacement]* FFFF
+       (délai FFFE : fin de segment, l'entrée fait aussi 7 mots)
+    tables : [décalage, piste d'ambiance + 1]*, FFFF FFFF en fin de table, deux fois à la fin ; positions comptées
+       depuis les entrées recopiées (18 octets chacune, puis un mot long)
+    images : [emplacement dans la bande (160 octets par ligne), 0]* FFFF
+
+Images de 16 points de large, mises bout à bout (10 octets par ligne : décalage / 10 = ligne) ; couleur 4 transparente.
+Avant la bande : `FFFF`, ou un **masque de premier plan** (`$1449A`) : x, y depuis la ligne 12, largeur - 1, hauteur - 1,
+un octet (non nul : commence caché), puis des longueurs alternées. Il cache aussi les animations de type 0.
+Lieu 19 : le délai des entrées 1 et 5 vaut la demi-heure - 17 (`$10FCE`). Les sprites ne passent que là où l'écran montre
+encore le décor (`scene_`), et sont coupés pendant `--controle-actions` et `--controle-trajets` (départs décalés).
+
 ## 14. Moteur hybride : la logique PC exécutée par le moteur (2026-11-22)
+
+> Depuis le 28/12/2026, le jeu n'exécute plus cette logique : elle ne sert qu'aux contrôles (`--controle-…`, `--logique`),
+> depuis `originals/`, et lit les archives Atari (§ 17, Démarrage).
 
 Décision (voir PLAN.md) : pour rendre le jeu jouable vite et fidèlement, le moteur exécute la logique
 d'origine de la version PC (`MAUPITI1.EXE` décompressé, Turbo Pascal, 8086) et fournit en C++ les 51
@@ -403,15 +422,16 @@ désassemblage : `out/re/maup_services.asm`.
 | 29 | recopie d'un rectangle de l'écran de travail à l'écran (y2, x2, y1, x1 ; `[0xDC]:[0xDE]` = mémoire vidéo) |
 | 34 | recoloriage d'un rectangle (x1 `w4`, y1 `w6`, x2 `w8`, y2 `w10`) par une table de 16 octets (`w12:w13`) ; maup.exe l'encadre d'une inversion des 4 bits (ordre VGA), nos indices Atari prennent la table telle quelle. Avant l'interrogatoire : le décor passe en gris et se voit à travers le fond (archive 15, non opaque) |
 | 8 | point 2×2 (couleur `w0`, y `w2`, x `w4`) |
-| 10, 16, 19 | non écrits / approchés : cadres (10), palette + tremblement d'écran (16), recopie 32×32 à l'écran (19 : tout l'écran est recopié) |
+| 10, 16, 19 | non écrits / approchés : cadres (10), palette + tremblement d'écran (16), recopie 32×32 à l'écran (19 : œil au beurre noir, voir § 17) |
 | 47 | son du contexte `[0x66B]` (ressource du lieu, 0x1F carte, 0x20 interrogatoire), comme le moteur Atari (`$BA48`) : code de la table `$BAF0`. Cas général : **pas de morceau** — la « banque » n'est qu'un jeu de sons : `$15C` banque, `$13C(0x41)`, séquence d'ambiance du lieu (entrée 2 de son archive) par `$158` si elle existe, `$154` (échantillon numérisé 0x90 d'entrée dans le lieu). Cabine (0x19) : ce cas la 1re fois (ambiance très faible : pas de musique), puis bruitages 0x21 / 0x1E en alternance + `$13C(0x44)`. `$FE` (carte) : bruitages 0x22-0x26 à tour de rôle ; `$FF` : 0x27, 0x1F, 0x28, 0x29 ; `$FD`/`$FC` : rien |
 | 48 | jingle : bruitages 0x1D / 0x20 en alternance (Atari `$B88C` ; PC pistes 17/18), sauf après l'entrée en cabine ; 45 : arrêt |
 | 46 | heure à l'entrée dans un lieu (demi-heures depuis le 31.01 à 0 h) = Atari `$BB12` : séquence de la banque du lieu selon l'heure (`$BB8E`[code] → liste `$BB9C` de couples seuil / séquence, `$164`, par-dessus l'ambiance) ; heures 0x23, 0x28, 0x2B, 0x4B, 0x5A (`$BBFC`) : une fois, bruitage n + 14 dans les lieux 0-6 et 12 ; sinon 1 fois sur 8 : bruitage d'ambiance suivant de `$BC5E` (42-47) par `$144` ; heure 0x45 : échantillon 0x83 (`$B906`, une fois) |
 | 10 | panneau (0159:0490) : tuiles 16×36 de la planche (gauche 160,0 / milieu 144,0 répété / droite 176,0 ; w10 ≠ 0 : 208 / 192 / 224), x w4, y w6, largeur w8 ; texte 9 sans table (pointeur −1) : nombre p0 (pourcentage d'indices) |
 | couleurs | les n° de couleur passés par la logique (textes 9, traits 39, points 8) sont dans l'ordre VGA de maup.exe (4 bits inversés) : convertis vers l'ordre Atari |
 | jingle / fouille | joués par-dessus l'ambiance (appels du pilote sans remise à zéro) et arrêtés comme l'Atari par `$17E` (canaux 0 et 2) : au retour au décor (service 24) et au 2e effacement du cadran (fin de fouille) |
-| 13 (fouille) | une fouille fructueuse efface le cadran (service 13 sur 0x108,0x6C-0x13C,0xC3) ; à ce moment la version Atari (programme principal `$22F32`) joue au hasard le bruitage 67 ou 68 par `$144` (canal 1 ; 9 s / 21 s). La logique PC n'appelle aucun service son à cet endroit : le moteur se cale sur cet effacement |
-| 43, 44, 46, 49-51 | non écrits : son PC (44 piste n, 46 événements horaires dans les lieux ≤ 6 ou 12, 51 bruitages) ; correspondance avec les bruitages Atari à établir. Programme principal Atari (archive 6, entrée 1 chargée en `$23BF4`) : talons `movea.l $B7xx,a0 ; jmp (a0)` vers la table de la bibliothèque (`$B730` → `$144`, `$B758` → `$148`, `$B734` → `$17E` arrêt, `$B74C` hasard) |
+| 13 (fouille) | une fouille fructueuse efface le cadran (service 13 sur 0x108,0x6C-0x13C,0xC3) ; à ce moment la version Atari (programme principal `$22F32`) joue au hasard le bruitage 67 ou 68 par `$144` (canal 1 ; 9 s / 21 s). La logique PC n'appelle aucun service son à cet endroit : c'est `engine/src/search.cpp` qui le joue depuis la réécriture des actions |
+| 50 | élément animé du décor (Atari `$10EF0` : porte secrète, grille, couvercle…), voir § 17 |
+| 43, 44, 49, 51 | 51 : attendre n trames, 49 : rien ; 43 et 44 : son PC, non écrits. Les bouchons PC `0x10C3E` et `0x10EA4` correspondent aux appels Atari `$148` (son de la banque du lieu) et `$144` (bruitage). Programme principal Atari (archive 6, entrée 1 chargée en `$23BF4`) : talons `movea.l $B7xx,a0 ; jmp (a0)` vers la table de la bibliothèque (`$B730` → `$144`, `$B758` → `$148`, `$B734` → `$17E` arrêt, `$B74C` hasard) |
 
 **Écran de travail et écran affiché** : maup.exe dessine dans un écran de travail (`[0x494]`) et n'en recopie à l'écran que des rectangles : service 18 (modes 2 et 3 : tout l'écran avec effet ; 4 et 5 : rectangle, x arrondis à 16 ; 0, 1, 6 : fondus de palette seuls), 29, et les services 8, 13, 14 (zone de l'horloge), 36, 39 appelés sans tampon ; les menus (service 2) sont dessinés aussi directement à l'écran. Le moteur garde les deux écrans : les états intermédiaires (horloge dessinée 15 points plus haut pendant la filature) ne se voient pas.
 
@@ -466,7 +486,7 @@ musique en cours) restent à vérifier.
 
 ## 17. Réécriture de la logique, fonction par fonction
 * **Pont** (`engine/src/logic/bridge.hpp`) : une fonction de `MAUPITI1.EXE` est remplacée par une coroutine C++ ; elle
-  peut encore appeler des fonctions d'origine, et l'état du jeu reste en `DS:0x166` (`GameState`).
+  ne rappelle plus aucune fonction d'origine, et l'état du jeu reste en `DS:0x166` (`GameState`).
 * **Déplacements** : `0x97CE` (Atari : archive 6, `$CDC2`, mêmes constantes) → `engine/src/travel.cpp`.
   Blocs 6 (texte), 7 (destination ; 101-254 : fin de partie, 255 : choix sur écran) et 8 (durée, 60 = 5 minutes ;
   forme perdue = durée / 96), six lignes par lieu ; `DS:0xA79` = nombre de lignes ouvertes par lieu.
@@ -475,5 +495,103 @@ musique en cours) restent à vérifier.
   quelqu'un est passé depuis la dernière visite (`DS:0xAB5`, 30 mots), tout est refermé et chaque ouverture oubliée
   coûte 2 points de confiance.
   Écart avec le guide : plage Sud → embarcadère dure 14 minutes dans la table Atari, 20 selon le guide.
-* **Contrôle** : `maupiti --controle-trajets P/N` rejoue chaque trajet avec l'original puis avec la réécriture et compare
+* **Actions et objets** : les seize verbes, le menu « Vous-même », l'inventaire (`engine/src/actions.cpp`), la fouille
+  (`engine/src/search.cpp`), les conséquences et l'énigme des bénitiers (`engine/src/events.cpp`), soit 21 fonctions de
+  `0x9D70` à `0xD801`. Les tables se lisent dans `LogicTables`, les changements d'état passent par `GameState::apply`.
+  Une zone montrée peut en remplacer une autre (porte ouverte / fermée, blocs 0x1AF-0x1B1) : « ouvrir » et « fermer »
+  remontent à la zone d'origine. L'original lit parfois après la fin d'un bloc (zones du lieu 8, textes de refus 0x81 et
+  0x82) : `LogicTables::beyond` reproduit cette lecture.
+* **Emploi du temps** : `0x38DE` (Atari : archive 6, `$D066`) → `engine/src/schedule.cpp`, avec le panneau de droite :
+  forme (`0x69E`), présents (`0x8E0`), cadran (`0xCC5`) et suppléments du décor (`0x479`, blocs 0x11C-0x11F, ressource 2).
+  L'horloge avance par pas de 5 minutes (60 unités) ; la demi-heure écoulée coûte un point de forme et déclenche, dans
+  l'ordre : heures dangereuses du lieu (0xBD, 0xBE), fin du séjour (demi-heure 0x5E), compte à rebours `DS:0x88A` (il
+  attend que le joueur soit seul), objets que les personnages déplacent (0x120-0x124 ; partie finie si le joueur les a
+  pris), marée, visiteur qui trouve le joueur sur place (0x125-0x128), zones du décor (0x1DC-0x1DF), présents (bloc 0 :
+  neuf lieux par demi-heure), bruits entendus d'un autre lieu (0xED-0xF0).
+  `DS:0x890` est le pourcentage d'indices **affiché** : il n'est revu qu'aux heures justes (et non à minuit).
+* **Filatures** : `0xC5CD` (Atari : archive 6, `$27D2E`) → `engine/src/tail.cpp`. Une étape = une demi-heure ; le joueur se
+  place au lieu voisin donné par le bloc 9 et y reste en quittant la carte. Tant que personne n'a quitté le lieu de départ,
+  aucun risque ; ensuite, à la 2e étape 1 chance sur 6 d'être surpris, à la 3e 1/5, à la 4e 2/5, à la 5e 3/5, puis
+  4/5, 5/6…. Être surpris coûte 2 points de confiance et ouvre l'interrogatoire ; le même personnage ne se
+  laisse plus suivre (`DS:0x7E`) tant qu'un autre n'a pas surpris le joueur.
+  Dehors (lieux 9 à 15), on ne peut pas suivre de 21 h à 6 h : c'est ce que disent les deux versions du programme, le guide
+  dit de 22 h à 8 h.
+* **Interrogatoires** : `0xADD4` (accueil, enchaînement des questions), `0x8A43` (un échange), `0x87D4` (questions),
+  `0x63A3` (règles), `0x1773` (une réplique) → `engine/src/talk.cpp`. L'accueil fixe l'**hostilité** (1 à 7, + 2 pour la
+  même personne deux fois de suite) et coûte de 0 à 3 points de confiance ; au-delà de 3, elle ne répond plus tant qu'on ne
+  lui a pas donné un objet qui lui plaît, de l'argent ou des coups. La **contrainte** (`DS:0x88`) monte avec ces trois moyens
+  (cadeau 4 + 1, argent 2 + 1, coups 1 + 1), baisse d'un point à chaque réplique et compte 8 pour une déclaration opposée :
+  une règle passe à l'étape suivante si la contrainte atteint le seuil de l'étape. Montrer un objet coûte 2 points de
+  confiance, proposer de l'argent 1, menacer 10 en tête à tête et 40 devant témoins. (Le guide
+  compte 2 points pour une corruption réussie : les deux programmes n'en retirent qu'un, réussie ou non.) Sans clic pendant 300 unités de temps
+  du jeu, la personne s'en va. `Game::talk()` donne tout cela à la fenêtre de test.
+* **Énigmes, dangers et fins** → `engine/src/endings.cpp` : déroulement d'une partie (`0xEBC8`), début (`0xD8B6`), choix
+  d'une action (`0xD9D8`), panneau de droite (indices, personnage abordé), étourdissement et réveil, écrans de fin,
+  piano (`0x767F`, cas 6), questionnaire (`0x5450`), lettre et épilogue.
+  Assommé ou mis à la porte : une demi-heure et un quart de la forme. Avant un écran de mort, le jeu attend la fin de l'air (Atari `$B8D4`).
+  **Piano** : une pièce fait jouer un des quinze airs ; pied tourné, une feuille s'ajoute dans sa cache. `DS:0x88A` : imprimée
+  le 31 (de 12 h à 17 h 30), elle coûte la vie vers 15 h dès que le joueur est seul ; à partir du 1er à 7 h (-1), aucun danger.
+  **Questionnaire** (blocs 0x1F9-0x202) : 33 questions, dont 14 de rattrapage posées après une erreur ; la moindre erreur fait
+  perdre, la note (sur 100) ne choisit que le commentaire. Deux réponses attendues diffèrent du guide, sans effet (0 point,
+  après une erreur) : l'arme du crime (« inconnue », guide : un rasoir), la vente de drogue (Marie, guide : Roy).
+  Écart voulu : après la victoire, l'original attend sans fin qu'on éteigne la machine ; ici, un clic lance une autre partie.
+* **Barre de menus et sauvegarde** : `0xE220` (Atari : archive 6, `$29D6C`), `0xE1DC` (`$29D20`), et les dessins de la
+  bibliothèque `0xF230`, `0xF2EC`, `0xF409`, `0xF4CE`, `0xF594`, `0xF65A`, `0xF7E4` → `engine/src/menus.cpp`.
+  Un menu s'ouvre au survol de son titre (`y` < 12) et se ferme au clic. Titres et largeurs : 0xF3, 0x102 ; textes : 6 (« Aller »),
+  0xF9 (« Actions », deux colonnes de 8), 0xFA (« Vous-même »), 0xFB (« Fichier »). Le bouton droit refait le dernier choix de
+  « Inventaire », « Actions » ou « Vous-même ». L'heure s'arrête sous « Vous-même » et « Fichier ».
+  La position de la souris est transmise à la logique à chaque mouvement (`Game::update`) ; un clic pas encore lu garde la sienne.
+  **Sauvegarde** : 3 058 octets (`$BF2`), même ordre que l'archive 23 : l'état seul, sans l'action en cours. Écrite dans un
+  fichier provisoire, puis renommée. Les sauvegardes d'avant cette étape (2 459 octets, état de la logique PC) se relisent.
+* **Dessin des lieux** : `0x41CB` → `engine/src/scene.cpp` : décor, sprites selon les ouvertures, objets posés, reflets montrés
+  par la loupe, portraits, carte, panneaux, messages et transitions. Un objet agrandi prend les couleurs du lieu : table du
+  bloc 0xBF (16 octets par lieu), ou 0xF2 pour une page ou un autre document, transmise au service 14.
+* **Documents** : `0x2E52` → `engine/src/documents.cpp` : lettres, journaux, carnets, livres (titres : blocs 0x14F, 0x150).
+  Encre Atari : 11 pour les pages, 5 pour les carnets (PC : 5 et 0) ; un carnet n'est pas rétréci d'un point comme sur PC.
+  Dans un livre, le dernier titre survolé reste choisi quand la souris s'en va, comme dans l'original.
+  **Messages codés** : le mot haut du numéro de texte (bloc 0x13A) désigne un second texte (positif) ou un motif (-1 à -15,
+  table Atari `$13A34`) : ses lettres ressortent en noir dans le premier texte, les autres sont gris-bleu. Ce sont les
+  64 caractères du guide (« Décoder un message ») : objets 139 et 25, 162, et 48 (jardin). Les objets 174-201 sont les
+  feuilles imprimées par un mauvais air, avec un motif.
+  Un texte lu peut valoir un indice (bloc 0x1D4) ; il partage ses marques « déjà compté » avec les répliques (0x1D0).
+* **Œil au beurre noir** : archive 15, entrée 3 × personnage + 3 (Atari `$1226E`, places `$11F9E`), à l'abord (service 26) et au coup
+  reçu (service 19). **Manque** : la bouche qui bouge quand un personnage parle (entrée 3 × personnage + 2, huit images, `$120C2`).
+* **Contrôle des lieux** : `--controle-lieux P/N` ouvre chaque document page par page, montre et lit les 202 objets, et entre
+  dans chaque lieu dans douze états tirés au sort. Tous les contrôles comparent aussi les tables tenues hors des variables :
+  noms du sac et de la main, reflets et leurs places, bornes de la souris. (Pour une place vide, l'original lit un nom avant la table
+  et ne l'affiche jamais : elle est ignorée.)
+* **Démarrage** : `0xEF3C`, `0x2722`, `0x86D9` → `engine/src/startup.cpp` : place des zones en mémoire (mêmes adresses que
+  l'original), tables, interface, cadre, puis une partie après l'autre. Les tailles des 516 blocs de l'archive 9 y sont
+  cumulées une fois pour toutes. Le jeu n'exécute plus une seule instruction 8086 (`Bridge::run`, `Bridge::step`).
+* **Données Atari seules** : ressource n → archive `map.bin[n]`, même rang d'entrée que sur PC. Les tables PC et Atari ne
+  diffèrent (352 octets) que par les tailles d'images et quelques couleurs. Textes : longueurs dans l'archive 7, messages dans
+  l'archive 8, alphabet dans l'archive 0 (`$13EC9`) ; les 1 589 textes sont identiques à ceux de `G3.CON`. L'ancien moteur
+  reprenait l'image PC quand l'image Atari était placée trop loin (meuble du lieu 7, un point au lieu 30) : corrigé.
+* **Logique d'origine** : `game.original_logic` la joue en entier, pour les contrôles seulement ; `MAUPITI1.EXE` est cherché dans
+  `originals/` (`--originals`). Elle lit elle aussi les archives Atari : un accord entre les deux ne prouve donc pas qu'une
+  image est la bonne, il faut regarder les captures.
+* **Décor derrière un portrait ou la carte** : ses animations s'arrêtent (les vagues bougeaient encore par endroits).
+* **Contrôle des menus** : `--controle-menus P/N` : 160 parties de survols, clics, bouton droit et temps qui passe tirés au
+  sort ; chaque sauvegarde est comparée puis reprise. L'original lit x puis y : le contrôle déplace la souris en deux temps.
+* **Contrôle des fins** : `--controle-fins P/N` joue dans les deux logiques la solution des bénitiers, le questionnaire (sans
+  faute, au hasard, puis une partie par question), le piano, chaque lieu dangereux, l'épuisement, la confiance perdue, le
+  dernier soir et le panneau de droite. Les deux logiques partagent le dessin : seules les captures (`MAUPITI_SUITES`)
+  révèlent une image absente, comme les bénitiers restés noirs (4e ressource du groupe 6 oubliée dans `host.cpp`).
+* **Éléments animés** (service 50) : entrée 3 de l'archive du lieu, enregistrement de type `0x0E` : un masque de programmes
+  par élément, puis des mouvements à heure fixe [heure, (élément, état)*]. Un programme a quatre parties séparées par
+  `FFFE` : fermé, ouvert, fermeture, ouverture. L'état n'est gardé d'une visite à l'autre que pour les ressources 0, 1, 5,
+  11, 15, 19, 25, 27 et 29 (table Atari `$10E54`), dont l'archive est celle de `rooms.txt` (15 : lieu 16, archive 39).
+  Les masques comptent aussi les sprites mobiles (§ 13), dont l'élément 0 du jardin (robinet, lieu 12).
+* **Contrôle des actions** : `--controle-actions P/N` joue des suites au hasard, `--controle-actions-ciblees P/N` chaque
+  réponse particulière de chaque lieu, les bénitiers et les objets à secret, dans les deux logiques, et compare variables
+  et image après chaque action. `MAUPITI_ECARTS=préfixe` garde les deux images d'une différence ; `MAUPITI_SUITES=préfixe`
+  l'image finale de chaque suite. Un personnage présent prend la parole : le contrôle clique sur « Stop », sinon toutes
+  les actions suivantes tomberaient dans l'interrogatoire et ne prouveraient rien.
+* **Contrôle du temps et des filatures** : `--controle-temps P/N` laisse passer le temps dans chaque lieu, de la première à
+  la dernière demi-heure ; `--controle-filatures P/N` suit chaque personnage à chaque demi-heure (« Suivre »,
+  « Abandonner », bouton droit).
+* **Contrôle des interrogatoires** : `--controle-interrogatoires P/N` joue, dans les deux logiques, 24 interrogatoires au hasard
+  par personnage (un quart dans sa chambre ; tous les choix des menus) puis chaque règle, étape par étape : question,
+  déclaration ou contrainte voulue, question reposée. Il compare variables, image, réplique, numéro et hauteur de la voix.
+* **Contrôle des trajets** : `maupiti --controle-trajets P/N` rejoue chaque trajet avec l'original puis avec la réécriture et compare
   les variables et l'image (environ une minute avec sept processus, P de 0 à 6 et N = 7).

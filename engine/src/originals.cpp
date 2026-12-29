@@ -222,34 +222,6 @@ LoaderTables find_tables(View loader) {
 // --- conteneurs PC ----------------------------------------------------------------------------------------------
 
 // Table de n décalages u32 (le premier vaut 4n) ; vide si le bloc n'est pas un conteneur.
-std::vector<size_t> container_offsets(View b) {
-    if (b.size() < 8) return {};
-    const size_t first = le32(b, 0);
-    if (first % 4 || first < 4 || first > 4 * 400 || first > b.size()) return {};
-    std::vector<size_t> offs;
-    for (size_t o = 0; o < first; o += 4) {
-        const size_t v = le32(b, o);
-        if (v > b.size() || (!offs.empty() && v < offs.back())) return {};
-        offs.push_back(v);
-    }
-    return offs;
-}
-
-Node parse_node(std::string path, View data, size_t offset, int depth) {
-    Node node{std::move(path), offset, data, Kind::Container, {}};
-    const auto offs = depth < 64 ? container_offsets(data) : std::vector<size_t>{};
-    if (offs.empty()) {
-        node.kind = classify(data);
-        return node;
-    }
-    for (size_t i = 0; i < offs.size(); ++i) {
-        const size_t end = i + 1 < offs.size() ? offs[i + 1] : data.size();
-        node.children.push_back(parse_node(node.path + "/" + std::to_string(i), data.subspan(offs[i], end - offs[i]),
-                                           offset + offs[i], depth + 1));
-    }
-    return node;
-}
-
 }  // namespace
 
 Disk read_disk(View d) {
@@ -326,20 +298,16 @@ Archives read_archives(const Disk& disk1, const Disk& disk2) {
     return out;
 }
 
-Kind classify(View b) {
-    if (b.size() >= 6 && b[4] == 0xC6 && b[5] == 0xE3) return Kind::Huf;
-    if (b.size() > 100 && b[64] == 0) {
-        try {
-            const View img = b.subspan(64);
-            const size_t n = image_size(img);
-            if (n <= img.size() && decode_image(img.first(n)).width >= 200) return Kind::Room;
-        } catch (const std::runtime_error&) {
-        }
+bool is_room(View b) {
+    if (b.size() <= 100 || b[64] != 0) return false;
+    try {
+        const View img = b.subspan(64);
+        const size_t n = image_size(img);
+        return n <= img.size() && decode_image(img.first(n)).width >= 200;
+    } catch (const std::runtime_error&) {
+        return false;
     }
-    return decode_image_run(b).empty() ? Kind::Unknown : Kind::Images;
 }
-
-Node parse_con(const std::string& name, View data) { return parse_node(name, data, 0, 0); }
 
 Bytes unlzexe(View exe) {
     if (exe.size() < 0x20 || be32(exe, 0x1C) != 0x4C5A3931) fail("MAUPITI1.EXE : pas un exécutable LZEXE 0.91");

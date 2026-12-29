@@ -23,7 +23,7 @@ listés dans `data/fichiers.txt` sont là, à la bonne taille, il démarre ; sin
 d'une seconde) des fichiers d'origine. Ceux-ci sont cherchés, sous-dossiers compris, dans le dossier
 de données, dans `originals/`, puis dans `originals/` à côté de l'exe ; `--originals` remplace cette liste.
 Il faut les deux disquettes Atari `.STX` (reconnues à leur contenu ; s'il y en a plusieurs jeux, le moins abîmé
-est pris) et la version PC. Python n'est pas nécessaire. `--pack` reste accepté pour `--data`.
+est pris), et rien d'autre. Python n'est pas nécessaire. `--pack` reste accepté pour `--data`.
 
 Touches : ←/→ lieu, 1/2/3 palette A/B/C (A par défaut : vérifiée sur une capture Atari), ↑/↓ texte, S sprites
 (premier état / dernier état / tous / aucun), A proportions 4:3 ou pixels carrés,
@@ -77,11 +77,17 @@ python tools/tests/test_engine_decoder.py data out/test_idx
 | Fichier | Rôle |
 |---|---|
 | `src/lankhor_image.*` | décodeur d'images Lankhor (dérivé de ScummVM, GPL v3+) |
-| `src/originals.*` | lecture des fichiers d'origine (disquettes STX, archives Atari, `.CON` et LZEXE du PC) |
+| `src/originals.*` | lecture des disquettes STX et de leurs archives (et de LZEXE, pour les contrôles) |
 | `src/extract.*` | extraction au lancement : originaux -> dossier de données |
 | `src/pack.*` | lecture du dossier de données |
 | `src/screen.*` | écran logique 320×200, palettes ST, texte, capture BMP |
 | `src/audio.*` | lecture des voix (WAV, conversion SDL) |
+| `src/game.*`, `src/state.*`, `src/logic_tables.*` | partie en cours, état du jeu, tables de la logique |
+| `src/startup.cpp` | démarrage |
+| `src/scene.cpp`, `src/documents.cpp`, `src/menus.cpp` | dessin des lieux et des objets, documents, menus et sauvegarde |
+| `src/travel.cpp`, `src/actions.cpp`, `src/search.cpp`, `src/events.cpp` | déplacements, actions, fouille, conséquences |
+| `src/schedule.cpp`, `src/tail.cpp`, `src/talk.cpp`, `src/endings.cpp` | emploi du temps, filatures, interrogatoires, énigmes et fins |
+| `src/travel_check.*` | contrôles : réécriture et original joués côte à côte |
 | `src/main.cpp` | fenêtre SDL, boucle, visionneuse |
 
 ## Voix des personnages
@@ -124,12 +130,16 @@ au premier lancement) suffisent ; le rendu coûte environ 1/150 du temps réel.
 * Contrôle hors ligne : `maupiti --son titre|N|bN|sN fichier.wav [secondes]` (N : musique, bN : bruitage, sN : son numérisé, aN : ambiance du lieu de l'archive N).
 * Capture : `--screenshot musiques|bruitages|page4 … page8 fichier.bmp` ; diagnostic : `--anims` (animations chargées par lieu).
 
-## Partie (logique d'origine)
+## Partie
 
 Après l'écran titre, un clic lance la partie (reprend la sauvegarde `sauvegardes/partie.mau` s'il y en a une ;
-touche N : nouvelle partie) : la logique de la version PC (data/pc) est exécutée par le
-8086 du moteur (`src/logic`) et pilote l'écran par les services réécrits (`src/game.cpp`), avec les décors,
-la musique et les voix Atari / générées. Clic gauche et droit transmis à la logique (menus en haut : Dép,
+touche N : nouvelle partie ; `--partie FICHIER` : autre sauvegarde ; le mode de test écrit dans `sauvegardes/essai.mau`) : la logique est en C++, sans émulation
+(seul le pilote de son Atari en utilise encore une). L'écran est tenu par les services réécrits (`src/game.cpp`), avec les décors,
+la musique et les voix Atari / générées. Souris transmise à la logique (menus en haut, ouverts au survol : Dép,
 Invent, Action, Self, Fic). F2-F8 restent disponibles (juke-box et médias).
-Contrôles : `--screenshot partie f.bmp` (avec `MAUPITI_CLICKS="x,y;…"`), `--logique N trace.txt`,
+Contrôles : `--screenshot partie f.bmp` (avec `MAUPITI_CLICKS="x,y;…"`, x négatif pour attendre, et `MAUPITI_ZONES="n;…"`
+pour des changements de décor déjà faits), `--logique N trace.txt`, `--controle-trajets P/N`, `--controle-actions P/N` et
+`--controle-actions-ciblees P/N`, `--controle-temps P/N`, `--controle-filatures P/N`,
+`--controle-interrogatoires P/N`, `--controle-fins P/N`, `--controle-menus P/N`, `--controle-lieux P/N` (partie P sur N : réécriture et logique d'origine jouées côte à côte, docs/architecture.md § 17 ; pour le développement : il faut
+`MAUPITI1.EXE` de la version PC dans `originals/`, exécuté par le 8086 de `src/logic`),
 `MAUPITI_DEBUG=1` (services non écrits et leurs paramètres).

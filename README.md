@@ -6,7 +6,7 @@ et de vraies voix de synthèse à la place de la synthèse vocale d'origine.
 
 Le dépôt ne contient **aucune donnée du jeu** : au premier lancement, le moteur
 extrait les ressources de vos propres fichiers d'origine (disquettes Atari ST au
-format `.STX` **et** version PC DOS).
+format `.STX`).
 
 ## Organisation
 
@@ -21,9 +21,8 @@ format `.STX` **et** version PC DOS).
 
 ## Extraire les données
 
-Placer les deux disquettes `.STX` et les fichiers de la version PC (`maup.exe`,
-`MAUPITI1.EXE`, `G1.CON` … `G6.CON`, `DEMOFR.MAU`) dans `originals/`, sous-dossiers
-et noms de disquettes libres, puis lancer le jeu : il remplit `data/` et n'y touche
+Placer les deux disquettes `.STX` dans `originals/`, sous-dossiers et noms de
+fichiers libres, puis lancer le jeu : il remplit `data/` et n'y touche
 plus tant qu'elle est complète. Options : voir `engine/README.md`.
 
 Les outils d'analyse (`tools/re`, `tools/emu`, `tools/tts`) lisent, eux, les fichiers
@@ -38,7 +37,7 @@ python tools/extract_atari.py originals/atari/set1/disk_a.stx originals/atari/se
 ```
 
 Puis `tools/convert_atari.py` (images, sons, correspondance des lieux).
-`tools/build_pack.py` produit les mêmes données que le moteur (référence de test).
+`tools/build_pack.py` produit l'ancien format de données, que le moteur ne lit plus.
 
 Documentation : `docs/formats.md` (formats de fichiers),
 `docs/architecture.md` (architecture du jeu d'origine et API du moteur),

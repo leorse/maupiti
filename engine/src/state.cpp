@@ -24,7 +24,7 @@ void each_field(State& s, V& v) {
     v.words(s.bag);
     v.word(s.hand);
     v.flags(s.beaten); v.flags(s.zone_on); v.flags(s.questions); v.flags(s.subjects); v.flags(s.slots);
-    v.word(s.threat); v.word(s.money); v.word(s.clues); v.word(s.clues_midnight);
+    v.word(s.threat); v.word(s.money); v.word(s.clues); v.word(s.clues_shown);
     v.flags(s.clue_seen);
     v.words(s.takeables);
     v.flags(s.visits_done); v.flags(s.moves_done);
@@ -54,12 +54,17 @@ struct Reader {
     template <class A> void bytes(A& a) { for (auto& x : a) x = u8(); }
 };
 
-struct Writer {                                     // format de la logique PC (little-endian)
+struct Writer {
+    bool atari;
     std::vector<uint8_t> d;
-    void word(int16_t x) { d.push_back(static_cast<uint8_t>(x & 0xFF)); d.push_back(static_cast<uint8_t>(x >> 8 & 0xFF)); }
+    void word(int16_t x) {
+        const auto high = static_cast<uint8_t>(x >> 8 & 0xFF), low = static_cast<uint8_t>(x & 0xFF);
+        d.insert(d.end(), {atari ? high : low, atari ? low : high});
+    }
+    void flag(uint8_t x) { if (atari) word(static_cast<int16_t>(x == 0xFF ? -1 : x)); else d.push_back(x); }
     template <class A> void words(const A& a) { for (auto x : a) word(x); }
-    template <class A> void flags(const A& a) { d.insert(d.end(), a.begin(), a.end()); }
-    template <class A> void bytes(const A& a) { flags(a); }
+    template <class A> void flags(const A& a) { for (auto x : a) flag(x); }
+    template <class A> void bytes(const A& a) { d.insert(d.end(), a.begin(), a.end()); }
 };
 
 }  // namespace
@@ -76,7 +81,7 @@ GameState GameState::from_atari(std::span<const uint8_t> arc23) {
     r.word(s.confidence); r.word(s.energy); r.word(s.step); r.word(s.half_hour); r.word(s.room);
     each_field(s, r);
     if (s.room < 1 || s.room > 30 || s.half_hour < 0 || s.half_hour > 95)
-        throw std::runtime_error("état de départ Atari illisible (archive 23)");
+        throw std::runtime_error("état de la partie illisible");
     return s;
 }
 
@@ -89,7 +94,7 @@ GameState GameState::from_logic(std::span<const uint8_t> d) {
 }
 
 std::vector<uint8_t> GameState::to_logic() const {
-    Writer w;
+    Writer w{false, {}};
     w.word(room); w.word(half_hour); w.word(step); w.word(energy); w.word(confidence);
     each_field(*this, w);
     w.d.resize(kLogicSize, 0);
@@ -97,30 +102,93 @@ std::vector<uint8_t> GameState::to_logic() const {
     return w.d;
 }
 
+std::vector<uint8_t> GameState::to_atari() const {
+    Writer w{true, {}};
+    w.word(confidence); w.word(energy); w.word(step); w.word(half_hour); w.word(room);
+    each_field(*this, w);
+    w.d.resize(kAtariSize, 0);
+    return w.d;
+}
+
+template <class Changes>
+void GameState::apply(const LogicTables& tables, const Changes& zones) {
+    for (const auto& z : zones) {
+        if (const int k = tables.toggle(z.room, z.on); k >= 0) zone_on[k] = 1;
+        if (const int k = tables.toggle(z.room, z.off); k >= 0) zone_on[k] = 0;
+    }
+}
+template void GameState::apply(const LogicTables&, const std::vector<LogicTables::ZoneChange>&);
+
+int GameState::move_items(const LogicTables& tables) {
+    int missing = 0;
+    for (const auto& m : tables.item_moves(half_hour)) {
+        if (m.id >= static_cast<int>(moves_done.size()) || moves_done[m.id]) continue;
+        moves_done[m.id] = 1;
+        auto apply = [&](auto& places) {
+            if (m.place < 0 || m.place >= static_cast<int>(places.size())) return;
+            auto& p = places[m.place];
+            const auto it = std::find(p.begin(), p.end(), static_cast<int16_t>(m.arrives ? -1 : m.object));
+            if (m.arrives) (it != p.end() ? *it : p[1]) = static_cast<int16_t>(m.object);
+            else if (it != p.end()) *it = -1;
+            else ++missing;
+        };
+        if (m.hideout) apply(hideouts);
+        else apply(containers);
+    }
+    return missing;
+}
+
 void GameState::advance_to(GameTime t, const LogicTables& tables) {
     while (half_hour < t.half_hour) {
         ++half_hour;
-        if (half_hour % 48 == 0) clues_midnight = clues;
-        for (const auto& m : tables.item_moves(half_hour)) {
-            if (m.id >= static_cast<int>(moves_done.size()) || moves_done[m.id]) continue;
-            moves_done[m.id] = 1;
-            auto apply = [&](auto& places) {
-                if (m.place < 0 || m.place >= static_cast<int>(places.size())) return;
-                auto& p = places[m.place];
-                const auto it = std::find(p.begin(), p.end(), static_cast<int16_t>(m.arrives ? -1 : m.object));
-                if (m.arrives) (it != p.end() ? *it : p[1]) = static_cast<int16_t>(m.object);
-                else if (it != p.end()) *it = -1;
-            };
-            if (m.hideout) apply(hideouts);
-            else apply(containers);
-        }
-        for (const auto& z : tables.zone_changes(half_hour)) {
-            if (const int k = tables.toggle(z.room, z.on); k >= 0) zone_on[k] = 1;
-            if (const int k = tables.toggle(z.room, z.off); k >= 0) zone_on[k] = 0;
-        }
+        if (half_hour % 2 == 0) clues_shown = clues;
+        move_items(tables);
+        apply(tables, tables.zone_changes(half_hour));
     }
     step = static_cast<int16_t>(std::clamp(t.step, 0, 5));
 }
+
+void GameState::change(int on, int off, int show, int hide) {
+    if (on >= 0) zone_on[on] = 1;
+    if (off >= 0) zone_on[off] = 0;
+    if (show >= 0) takeables[show] = 0;
+    if (hide >= 0) takeables[hide] = 1;
+}
+
+bool GameState::free_hand() {
+    if (hand == -1) return true;
+    const auto it = std::find(bag.begin(), bag.end(), int16_t{-1});
+    if (it == bag.end()) return false;
+    *it = hand;
+    hand = -1;
+    return true;
+}
+
+void GameState::take_from_bag(int slot) {
+    const int16_t held = hand;
+    hand = bag[slot];
+    if (held != -1) { bag[slot] = held; return; }
+    std::rotate(bag.begin() + slot, bag.begin() + slot + 1, bag.end());
+    bag.back() = -1;
+}
+
+void GameState::learn(const LogicTables& tables, int list, int key, int detail) {
+    for (const auto& l : tables.lessons(list, key, detail)) (l.question ? questions[l.id] : subjects[l.id]) = 1;
+}
+
+namespace {
+void count_clues(GameState& s, const std::vector<LogicTables::Clue>& found) {
+    for (const auto& c : found) {
+        if (s.clue_seen[c.id]) continue;
+        s.clue_seen[c.id] = 1;
+        s.clues = static_cast<int16_t>(s.clues + c.percent);
+    }
+}
+}  // namespace
+
+void GameState::find_clues(const LogicTables& tables, int object) { count_clues(*this, tables.object_clues(object)); }
+void GameState::hear(const LogicTables& tables, int reply) { count_clues(*this, tables.reply_clues(reply)); }
+void GameState::read_text(const LogicTables& tables, int text, int kind) { count_clues(*this, tables.text_clues(text, kind)); }
 
 int GameState::enter_room(const LogicTables& tables) {
     int caught = 0;
@@ -147,10 +215,7 @@ int GameState::close_all(const LogicTables& tables) {
             if (is_open) {
                 is_open = 0;
                 ++left_open;
-                for (const auto& c : tables.closing(room, z)) {
-                    if (const int t = tables.toggle(room, c.on); t >= 0) zone_on[t] = 1;
-                    if (const int t = tables.toggle(room, c.off); t >= 0) zone_on[t] = 0;
-                }
+                apply(tables, tables.effects(LogicTables::OnClose, room, z));
             }
             if (z == zones[k]) { zones[k] = -1; ++closed; }
         }
@@ -164,13 +229,6 @@ void GameState::set_tide() {
 void GameState::reset_jar(int jar) {
     int16_t& object = jars_at[jar - 1];
     if (object < 0) return;
-    // zone à activer, zone à désactiver, objets visibles à montrer et à cacher
-    auto change = [&](int on, int off, int show, int hide) {
-        if (on >= 0) zone_on[on] = 1;
-        if (off >= 0) zone_on[off] = 0;
-        if (show >= 0) takeables[show] = 0;
-        if (hide >= 0) takeables[hide] = 1;
-    };
     if (jar == 1) change(0x89, 0x82, -1, 0x33);
     if (jar == 2) change(0x8B, 0x84, -1, 0x35);
     static constexpr int kBack[6][3] = {{0x7C, 0x86, 0x2E}, {0x7D, 0x86, 0x2D}, {0x7E, 0x87, 0x30},

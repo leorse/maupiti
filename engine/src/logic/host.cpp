@@ -1,7 +1,11 @@
 #include "host.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <fstream>
+#include <stdexcept>
+
+#include "../originals.hpp"
 
 namespace maupiti::logic {
 
@@ -15,16 +19,20 @@ std::vector<uint8_t> read_all(const std::filesystem::path& p) {
     std::ifstream f(p, std::ios::binary);
     return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
-uint16_t le16(const std::vector<uint8_t>& d, size_t o) { return d[o] | (d[o + 1] << 8); }
-uint32_t le32(const std::vector<uint8_t>& d, size_t o) { return le16(d, o) | (static_cast<uint32_t>(le16(d, o + 2)) << 16); }
 }  // namespace
 
-Host::Host(const std::filesystem::path& dir) : dir_(dir) {
-    image_ = read_all(dir / "maupiti1.img");
-    const auto maup = read_all(dir / "maup.img");
-    if (image_.empty() || maup.size() < 0xA420 + 0xB00) {
-        error_ = "logique PC absente (" + (dir / "maupiti1.img").string() + ", maup.img)";
-        return;
+Host::Host(const std::filesystem::path& dir) : dir_(dir), archives_(read_all(dir / "map.bin")) {
+    if (archives_.empty()) error_ = "données Atari absentes (" + (dir / "map.bin").string() + ")";
+    else ok_ = true;
+}
+
+bool Host::load_reference(const std::filesystem::path& exe) {
+    ok_ = false;
+    try {
+        image_ = originals::unlzexe(read_all(exe));
+    } catch (const std::runtime_error& e) {
+        error_ = "logique d'origine illisible (" + exe.string() + ") : " + e.what();
+        return false;
     }
     // octets de paramètres de chaque service, lus dans les enveloppes Pascal :
     //   mov ax,n ; mov cx,bp ; add cx,6 ; int 0FEh ; pop bp ; retf [n]
@@ -36,40 +44,16 @@ Host::Host(const std::filesystem::path& dir) : dir_(dir) {
             else if (p[11] == 0xCB) stack_bytes_[p[1]] = 0;
         }
     }
-    // ressources de maup.exe (segment de données 0xA42 : chargeur 0x3F9F)
-    constexpr size_t base = 0xA420;
-    int group = 1, rank = 0;
-    // six groupes terminés chacun par FFFF ; la suite (zéros, noms des fichiers G1.CON…) n'en fait pas partie :
-    // la lire écrasait l'emplacement de la ressource 0 (le bar-cuisine, dont les sprites n'étaient pas chargés)
-    for (int k = 0; k < 68 && group <= 6; ++k) {
-        const uint16_t v = le16(maup, base + 0xA44 + 2 * k);
-        if (v == 0xFFFF) { ++group; rank = 0; }
-        else res_where_[v] = {group, rank++};
-    }
-    const std::pair<int, int> sizes[7] = {{0, 0}, {0x98C, 21}, {0x9E0, 6}, {0x9F8, 5}, {0xA0C, 6}, {0xA24, 3}, {0xA30, 3}};
-    for (int g = 1; g <= 6; ++g)
-        for (int k = 0; k < sizes[g].second; ++k) res_nodes_[g].push_back(le32(maup, base + sizes[g].first + 4 * k));
     std::copy(image_.begin(), image_.end(), cpu_.mem.begin());
     cpu_.on_int = [this](x86::Cpu& c, uint8_t n) { on_int(c, n); };
-    ok_ = true;
+    return ok_ = true;
 }
 
 std::vector<uint8_t> Host::read_resource(int id, int sub) const {
-    const auto it = res_where_.find(id);
-    if (it == res_where_.end()) return {};
-    const auto [group, rank] = it->second;
-    const auto nodes = res_nodes_.find(group);
-    if (nodes == res_nodes_.end() || rank >= static_cast<int>(nodes->second.size())) return {};
-    std::ifstream f(dir_ / ("G" + std::to_string(group) + ".CON"), std::ios::binary);
-    const uint32_t node = nodes->second[rank];
-    f.seekg(node + 4 * sub);
-    uint8_t h[8] = {};
-    f.read(reinterpret_cast<char*>(h), 8);
-    const uint16_t a = h[0] | (h[1] << 8), b = h[4] | (h[5] << 8);
-    std::vector<uint8_t> out(static_cast<uint16_t>(b - a));
-    f.seekg(node + a);
-    f.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size()));
-    return out;
+    if (id < 0 || id >= static_cast<int>(archives_.size())) return {};
+    char name[32];
+    std::snprintf(name, sizeof name, "arc%02d/entry%03d.bin", archives_[static_cast<size_t>(id)], sub);
+    return read_all(dir_ / name);
 }
 
 uint32_t Host::load_resource(int id, int sub, uint32_t dest) {
@@ -137,7 +121,7 @@ int Host::random(int lo, int hi) {
 
 void Host::on_int(x86::Cpu& c, uint8_t n) {
     if (n == 0x21) { dos(); return; }
-    if ((n == 0xFC || n == 0xFD) && on_trap) { on_trap(n); return; }
+    if (n >= 0xFB && n <= 0xFD && on_trap) { on_trap(n); return; }
     if (n != 0xFE) return;                    // autres interruptions : ignorées (comme l'oracle)
     const int svc = c.r[x86::AX];
     const uint16_t cx = c.r[x86::CX];

@@ -64,21 +64,16 @@ build:
 run: $(BIN)
 	cd .. && engine/$(BIN) --data "$(abspath $(DATA))"
 
-# Dossier autonome pour un autre PC. Les données sont copiées sans les voix d'essai (voice, voices, voice_chars) :
+# Dossier autonome pour un autre PC. Les données y sont extraites directement des disquettes Atari ;
 # la partie lit les voix .ogg du dépôt (../voix), placées dans voix/ à côté de l'exe. Les fichiers sont recopiés
 # par-dessus un dossier existant (rien n'est supprimé). Contient les données du jeu original : à garder pour soi.
 DIST      ?= ../dist/Maupiti
 VOIX      ?= ../voix
-DIST_SKIP := voice voices voice_chars
 
 dist: $(BIN)
-	$(BIN) --extract --data "$(DATA)" --originals ../originals
 	mkdir -p "$(DIST)/data" "$(DIST)/voix"
+	$(BIN) --extract --data "$(DIST)/data" --originals ../originals
 	cp $(BIN) build/SDL2.dll build/libwinpthread-1.dll "$(DIST)/"
-	@for f in "$(DATA)"/* ; do \
-	  n=$$(basename "$$f"); \
-	  case " $(DIST_SKIP) " in *" $$n "*) continue;; esac; \
-	  cp -r "$$f" "$(DIST)/data/"; done
 	cp -r "$(VOIX)/personnages" "$(VOIX)/speakers.txt" "$(VOIX)/voix manquante.ogg" "$(DIST)/voix/"
 	cp LISEZMOI-dist.txt "$(DIST)/LISEZMOI.txt"
 	@du -sh "$(DIST)"

@@ -162,16 +162,6 @@ void compose(Screen& scr, const Pack& pack, const ViewState& v) {
     const Room& r = pack.rooms()[v.room];
     const Palette& pal = room_palette(r, v.lighting);
     scr.draw(r.image, pal);
-    // zones réservées : animations Atari, sinon dessin fixe du décor PC là où aucune animation ne passe
-    auto covered = [&](const Image& p) {
-        for (const auto& a : r.anims)
-            if (!a.empty() && p.x < a[0].x + a[0].width && a[0].x < p.x + p.width && p.y < a[0].y + a[0].height &&
-                a[0].y < p.y + p.height)
-                return true;
-        return false;
-    };
-    for (const auto& p : r.patches)
-        if (!v.anims || !covered(p)) scr.draw(p, pal);
     if (v.anims)
         for (const auto& a : r.anims) scr.draw(a[static_cast<size_t>(v.anim_tick) % a.size()], pal);
     // Les sprites utilisent eux aussi la palette du lieu (une seule palette à l'écran sur Atari).
@@ -192,6 +182,8 @@ void compose(Screen& scr, const Pack& pack, const ViewState& v) {
         scr.text(pack.font8(), pack.texts()[v.text], 8, 181, st_to_argb(pal[15]), 250);
 }
 
+constexpr const char* kTestSave = "sauvegardes/essai.mau";   // mode de test : la vraie sauvegarde n'est pas touchée
+
 // Début de partie demandé en ligne de commande (--lieu, --heure, --interroger)
 struct TestStart {
     int room = 0, person = -1;
@@ -199,6 +191,7 @@ struct TestStart {
     bool wanted() const { return room > 0 || person >= 0 || time; }
     void apply(Game& game, const Pack& pack) const {
         if (!wanted()) return;
+        game.save_file = kTestSave;
         const GameState& st = pack.start_state();
         GameState s = DebugPanel(pack).travel(st, room > 0 ? room : st.room, time.value_or(st.time()));
         if (person >= 0) {
@@ -268,6 +261,7 @@ int main(int argc, char** argv) {
     int say = -1, say_speaker = -1;
     bool viewer_only = false, test_mode = false;
     TestStart test_start;
+    fs::path save_file;                                 // --partie : autre fichier de sauvegarde
     std::string son_what;                       // --son : rendu WAV de la musique Atari (contrôle)
     fs::path son_out;
     double son_seconds = 30;   // --viewer : visionneuse seule, sans écran titre ni nouvelle partie
@@ -277,7 +271,7 @@ int main(int argc, char** argv) {
         if ((a == "--data" || a == "--pack") && i + 1 < argc) pack_dir = argv[++i];
         else if (a == "--originals" && i + 1 < argc) originals_dir = argv[++i];
         else if (a == "--extract") extract_only = true;
-        else if (a == "--logique" || a == "--anims" || a == "--controle-trajets") interactive = false;   // traités plus bas
+        else if (a == "--logique" || a == "--anims" || a.starts_with("--controle-")) interactive = false;   // traités plus bas
         else if (a == "--screenshot" && i + 2 < argc) {
             const std::string what = argv[++i];        // n° de lieu, « title » ou « start » (nouvelle partie)
             shot_room = what == "title" ? -2 : what == "start" ? -3 : what == "musiques" ? -4
@@ -311,6 +305,7 @@ int main(int argc, char** argv) {
             son_out = argv[++i];
             if (i + 1 < argc && argv[i + 1][0] != '-') son_seconds = std::stod(argv[++i]);
         }
+        else if (a == "--partie" && i + 1 < argc) save_file = argv[++i];
         else if (a == "--variant" && i + 1 < argc) shot_variant = std::stoi(argv[++i]);
     }
     g_pack_dir = pack_dir;
@@ -338,12 +333,20 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (!son_what.empty()) return render_atari_wav(pack_dir / "atari", son_what, son_out, son_seconds);
+    // contrôles : logique de la version PC, parmi les fichiers d'origine
+    auto reference = [&]() -> fs::path {
+        const fs::path root = originals_dir.empty() ? fs::path("originals") : originals_dir;
+        std::error_code ec;
+        for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec))
+            if (it->path().filename() == "MAUPITI1.EXE") return it->path();
+        return root / "MAUPITI1.EXE";
+    };
     for (int i = 1; i + 2 < argc; ++i)
         if (std::string(argv[i]) == "--logique") {           // trace des N premiers services de la logique PC
             const long long n = std::stoll(argv[i + 1]);
             std::ofstream out(argv[i + 2]);
-            logic::Host host(pack_dir / "pc");
-            if (!host.ok()) { std::fprintf(stderr, "%s\n", host.error().c_str()); return 1; }
+            logic::Host host(pack_dir / "atari");
+            if (!host.load_reference(reference())) { std::fprintf(stderr, "%s\n", host.error().c_str()); return 1; }
             host.random_mode = 1;                            // hasard figé : comparable à l'oracle
             long long count = 0;
             host.on_trace = [&](int svc, const std::vector<uint16_t>& w) {
@@ -378,19 +381,41 @@ int main(int argc, char** argv) {
         const Pack pack(pack_dir);
         if (!dump_dir.empty()) return dump_indices(pack, dump_dir);
         for (int i = 1; i + 1 < argc; ++i)
-            if (std::string(argv[i]) == "--controle-trajets") {     // P/N : partie P (à partir de 0) sur N
+            if (const std::string what = argv[i]; what.starts_with("--controle-")) {     // P/N : partie P (à partir de 0) sur N
                 int part = 0, parts = 1;
                 std::sscanf(argv[i + 1], "%d/%d", &part, &parts);
-                return check_travel(pack, pack_dir, part, std::max(1, parts)) ? 1 : 0;
+                parts = std::max(1, parts);
+                Game::reference = reference();
+                return (what == "--controle-trajets" ? check_travel(pack, pack_dir, part, parts)
+                        : what == "--controle-temps" ? check_clock(pack, pack_dir, part, parts)
+                        : what == "--controle-interrogatoires" ? check_talks(pack, pack_dir, part, parts)
+                        : what == "--controle-lieux" ? check_scenes(pack, pack_dir, part, parts)
+                        : what == "--controle-menus" ? check_menus(pack, pack_dir, part, parts)
+                        : what == "--controle-fins" ? check_ends(pack, pack_dir, part, parts)
+                        : what == "--controle-filatures" ? check_tails(pack, pack_dir, part, parts)
+                                                     : check_actions(pack, pack_dir, part, parts, 60, what == "--controle-actions-ciblees")) ? 1 : 0;
             }
         Screen scr;
         ViewState v;
         if (shot_room == -6) {                              // partie : écran dessiné par la logique d'origine
             Game game(pack, pack_dir, nullptr);
+            if (!save_file.empty()) game.save_file = save_file;
             if (const char* acc = std::getenv("MAUPITI_ACCEL")) game.time_scale = std::max(1, std::atoi(acc));
             test_start.apply(game, pack);
             if (!game.start()) throw std::runtime_error(game.error());
             for (int k = 0; k < 40; ++k) game.update(50);
+            if (const char* money = std::getenv("MAUPITI_ARGENT")) {
+                GameState s = game.live();
+                s.money = static_cast<int16_t>(std::atoi(money));
+                game.set_live(s);
+            }
+            if (const char* zones = std::getenv("MAUPITI_ZONES")) {     // changements de décor déjà faits : "59;…"
+                GameState s = game.live();
+                std::istringstream list(zones);
+                for (std::string z; std::getline(list, z, ';');)
+                    if (const size_t k = static_cast<size_t>(std::atoi(z.c_str())); k < s.zone_on.size()) s.zone_on[k] = 1;
+                game.set_live(s);
+            }
             // clics simulés : MAUPITI_CLICKS="x,y[,bouton];..." ; une capture par clic (fichier_1.bmp, …)
             if (const char* clicks = std::getenv("MAUPITI_CLICKS")) {
                 std::string list = clicks;
@@ -399,8 +424,7 @@ int main(int argc, char** argv) {
                     const size_t end = std::min(list.find(';', pos), list.size());
                     int x = 0, y = 0, b = 1;
                     std::sscanf(list.substr(pos, end - pos).c_str(), "%d,%d,%d", &x, &y, &b);
-                    game.mouse(x, y);
-                    game.click(x, y, b);
+                    if (x >= 0) { game.mouse(x, y); game.click(x, y, b); }      // x négatif : attendre
                     const char* ms = std::getenv("MAUPITI_CLICK_MS");
                     for (int t = 0; t < (ms ? std::atoi(ms) : 2000) / 50; ++t) game.update(50);
                     game.render(scr);
@@ -705,7 +729,7 @@ int main(int argc, char** argv) {
             }
             intro_clock = SDL_GetTicks();
         }
-        // partie : la logique d'origine (version PC) pilote l'écran (src/game.cpp) ; à défaut, démarrage simplifié
+        // partie (src/game.cpp) ; à défaut, démarrage simplifié
         std::unique_ptr<Game> game;
         Uint32 game_clock = 0;
         bool fresh_game = false;                    // touche N sur l'écran titre : nouvelle partie
@@ -715,6 +739,7 @@ int main(int argc, char** argv) {
             audio.stop();
             game = std::make_unique<Game>(pack, pack_dir, &music);
             game->load_save = !fresh_game;
+            if (!save_file.empty()) game->save_file = save_file;
             game->clock_stopped = stopped;
             if (prepare) prepare(*game);
             // voix des personnages : le service 30 donne la hauteur de voix (w[2], signée) ; on prend le
@@ -731,6 +756,8 @@ int main(int argc, char** argv) {
                     // personnage interrogé (service 26) : prioritaire s'il peut dire la réplique
                     for (int cand : *sp)
                         if (cand == game->interlocutor_ && (pitch == 99 || kPitch[cand] == pitch)) c = cand;
+                    // en interrogatoire, c'est lui qui parle : s'il manque dans la table, jamais la voix d'un autre
+                    if (const auto& t = game->talk(); t.active && t.person >= 0 && t.person < 9 && kPitch[t.person] == pitch) c = t.person;
                     std::string dir = std::to_string(c) + "_" + kNames[c];
                     for (auto& ch : dir) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
                     char name[16];
@@ -741,7 +768,7 @@ int main(int argc, char** argv) {
             };
             game->voice_busy = [&]() { return audio.playing(); };
             if (!game->ok() || !game->start()) {
-                std::fprintf(stderr, "Logique d'origine indisponible : %s\n", game->error().c_str());
+                std::fprintf(stderr, "Partie impossible : %s\n", game->error().c_str());
                 game.reset();
                 start_game(v, pack);
                 if (const int bank = music.bank_for_room(v.room); bank >= 0) music.music(bank);
@@ -785,7 +812,7 @@ int main(int argc, char** argv) {
             dirty = true;
         };
         panel.restart = [&](const GameState& s, const std::vector<Game::Summon>& summons, int person) {
-            new_game([&](Game& g) { g.from = s; g.summons = summons; g.interrogate = person; });
+            new_game([&](Game& g) { g.save_file = kTestSave; g.from = s; g.summons = summons; g.interrogate = person; });
             fade_start = 0;
         };
         panel.say = [&](int text, int person) {
@@ -1028,8 +1055,8 @@ int main(int argc, char** argv) {
                 SDL_UpdateTexture(tex, nullptr, scr.pixels().data(), kScreenW * 4);
                 char title[256];
                 const auto& r = pack.rooms()[v.room];
-                std::snprintf(title, sizeof title, "Maupiti Island — lieu %d/%d (Atari arc%02d, PC %s) — palette %c — texte %d — voix %s",
-                              v.room + 1, nrooms, r.atari_archive, r.pc_node.c_str(), "ABC"[v.lighting], v.text,
+                std::snprintf(title, sizeof title, "Maupiti Island — lieu %d/%d (archive %02d) — palette %c — texte %d — voix %s",
+                              v.room + 1, nrooms, r.atari_archive, "ABC"[v.lighting], v.text,
                               v.voice ? (audio.ok() ? "oui" : "indisponible") : "non");
                 SDL_SetWindowTitle(win, title);
                 dirty = false;

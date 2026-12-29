@@ -1,6 +1,6 @@
-// Hôte de la logique d'origine (version PC) : charge MAUPITI1.EXE décompressé, émule le peu de DOS qu'il
-// utilise et sert ses appels au moteur (`int 0xFE`, 51 services ; docs/architecture.md §3, §7, §14).
-// Les services sont écrits en C++ ; ceux qui touchent l'écran, le son ou l'entrée sont délégués au jeu.
+// Mémoire de la logique, ressources Atari, souris, horloge et hasard. Pour les contrôles seulement, exécute aussi la
+// logique d'origine (load_reference : MAUPITI1.EXE et ses 51 services `int 0xFE`, docs/architecture.md §3, §7, §14),
+// sur les mêmes données Atari ; le jeu n'en a pas besoin.
 #pragma once
 
 #include <array>
@@ -17,9 +17,10 @@ namespace maupiti::logic {
 
 class Host {
 public:
-    // dir : dossier des fichiers de la version PC utilisés par la logique (pack/pc : maupiti1.img, maup.img,
-    // G1.CON … G6.CON)
+    // dir : dossier des archives Atari (data/atari : map.bin, arcNN/entryKKK.bin)
     explicit Host(const std::filesystem::path& dir);
+    // Contrôles : charge la logique d'origine, à exécuter ensuite par boot()
+    bool load_reference(const std::filesystem::path& exe);
     bool ok() const { return ok_; }
     const std::string& error() const { return error_; }
 
@@ -32,7 +33,7 @@ public:
     std::function<uint32_t(int, const std::vector<uint16_t>&)> on_service;
     // Bloc de ressource chargé par la logique (service 25) : (id, sous-bloc, adresse, taille)
     std::function<void(int, int, uint32_t, uint32_t)> on_load;
-    // Charge un bloc de ressource comme le chargeur de maup.exe (rend sa taille)
+    // Charge l'entrée `sub` de l'archive Atari de cette ressource (rend sa taille)
     uint32_t load_resource(int id, int sub, uint32_t dest);
     // Nouvelle partie (service 40) : contenu de DS:0x166 (GameState::to_logic)
     std::function<std::vector<uint8_t>()> new_game;
@@ -65,7 +66,7 @@ public:
     struct Input { int x = 0, y = 0, button = 0; };
     Input read_input();                                  // souris ; le clic lu est consommé
     int random(int lo, int hi);                          // hasard entre deux bornes incluses
-    std::function<void(uint8_t)> on_trap;                // interruptions 0xFC, 0xFD (bridge.hpp)
+    std::function<void(uint8_t)> on_trap;                // interruptions 0xFB à 0xFD (bridge.hpp)
     bool idle() const { return pending_clicks_.empty(); }   // tous les clics ont été lus
     // tranche d'exécution sans arrêt sur l'attente (jeu interactif)
     void run_slice(uint64_t steps) { cpu_.run(steps); }
@@ -87,12 +88,10 @@ private:
     x86::Cpu cpu_;
     std::vector<uint8_t> image_;
     std::map<int, int> stack_bytes_;    // service -> octets de paramètres (enveloppes Pascal)
-    // ressources de maup.exe : id -> (groupe, rang) ; décalages des nœuds par groupe
-    std::map<int, std::pair<int, int>> res_where_;
-    std::map<int, std::vector<uint32_t>> res_nodes_;
+    std::vector<uint8_t> archives_;     // ressource -> archive (table du chargeur Atari)
     bool ok_ = false, resident_ = false;
     std::string error_;
-    uint16_t mailbox_ds_ = 0;
+    uint16_t mailbox_ds_ = 0x114C;      // segment des variables
     uint16_t resume_cs_ = 0, resume_ip_ = 0;
     std::vector<uint32_t> fixed_tables_;
     int idle_polls_ = 0;

@@ -20,8 +20,9 @@ PITCH = [3, 3, 2, -1, 0, -2, -2, -1, -3]
 GREETING = 368          # valeur logique (à partir de 1) de l'accueil = 368 + indice du personnage
 # Réactions conditionnelles communes à tous les personnages (code de l'interrogatoire 0xADD4 et de ses
 # appelants) : esquives, dérangement, insistance, argent, menace, refus. Valeurs logiques (à partir de 1).
-GENERIC = (289, 290, 291, 296, 297, 298, 299, 359, 360, 361, 362, 363, 364, 365, 367, 377, 378, 379, 380,
+GENERIC = (289, 290, 291, 296, 297, 298, 299, 300, 356, 359, 360, 361, 362, 363, 364, 365, 367, 377, 378, 379, 380,
            381, 382, 383)
+WOMEN_HIT = 358         # menace de coups (0x9466) : seulement les personnages 0 à 2
 
 
 def ranges(nums):
@@ -52,6 +53,8 @@ def main():
     for c in range(9):
         by[c].add(GREETING + c - 1)
         by[c] |= {u - 1 for u in GENERIC}
+        if c < 3:
+            by[c].add(WOMEN_HIT - 1)
     owners = {}
     for c, s in by.items():
         for u in s:
