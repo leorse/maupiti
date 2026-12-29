@@ -87,13 +87,12 @@ python tools/tests/test_engine_decoder.py data out/test_idx
 | `src/scene.cpp`, `src/documents.cpp`, `src/menus.cpp` | dessin des lieux et des objets, documents, menus et sauvegarde |
 | `src/travel.cpp`, `src/actions.cpp`, `src/search.cpp`, `src/events.cpp` | déplacements, actions, fouille, conséquences |
 | `src/schedule.cpp`, `src/tail.cpp`, `src/talk.cpp`, `src/endings.cpp` | emploi du temps, filatures, interrogatoires, énigmes et fins |
-| `src/travel_check.*` | contrôles : réécriture et original joués côte à côte |
+| `src/game_check.*`, `src/media_check.*`, `src/prints.*` | contrôles du jeu, du son et de l'image, comparés aux empreintes |
 | `src/main.cpp` | fenêtre SDL, boucle, visionneuse |
 
 ## Voix des personnages
 
-Si `voix/personnages/` et `voix/speakers.txt` existent (ou, à défaut, `data/voice_chars/` et `data/speakers.txt`) (générés par `generer_voix.bat` et
-`tools/emu/attribution.py`), la visionneuse lit pour chaque réplique (textes 1138-1587) la voix du
+Si `voix/personnages/` et `voix/speakers.txt` existent (ou, à défaut, `data/voice_chars/` et `data/speakers.txt`) (générés par `generer_voix.bat`), la visionneuse lit pour chaque réplique (textes 1138-1587) la voix du
 personnage : **Tab / Maj+Tab** ou les boutons − + de la barre changent de locuteur parmi ceux qui
 peuvent la dire (« Maguy (1/3) »). Fichiers `.ogg` (OGG Vorbis, décodés par `third_party/stb_vorbis.c`, domaine public) ou `.wav` : si l'un manque, l'autre extension est essayée. Sans fichier : `voix/voix manquante.ogg`. Les autres textes
 (interface, narrateur, documents) restent muets. **B** bascule vers les variantes de test (POC).
@@ -115,9 +114,7 @@ La musique (Atari) viendra avec l'étape 7.
 
 Le moteur joue la musique et les bruitages de la version Atari ST avec le pilote son du jeu **réécrit en C++**
 (`src/sound_driver.cpp` : partition, instruments, voix ; `src/atari_sound.cpp` : demandes du jeu et rendu ;
-docs/architecture.md §12). Le programme d'origine n'est plus exécuté, sauf par les contrôles `--controle-sons P/N`, `--controle-visages P/N`, `--controle-voix P/N`, `--controle-decors P/N` et `--controle-transitions P/N`, où il
-sert de référence (`src/atari_reference.cpp`, émulateur Musashi dans `third_party/musashi`, licence MIT).
-Aucune conversion préalable : les archives Atari utiles (`data/atari/arcNN/`, `data/atari/map.bin`, extraites
+docs/architecture.md §12). Aucune conversion préalable : les archives Atari utiles (`data/atari/arcNN/`, `data/atari/map.bin`, extraites
 au premier lancement) suffisent ; le rendu coûte moins de 1/1000 du temps réel.
 
 * Écran titre : musique du titre ; nouvelle partie : musique du lieu (table du jeu, archive 0 en `$BAF0`).
@@ -142,9 +139,16 @@ touche N : nouvelle partie ; `--partie FICHIER` : autre sauvegarde ; le mode de 
 la musique et les voix Atari / générées. Souris transmise à la logique (menus en haut, ouverts au survol : Dép,
 Invent, Action, Self, Fic). F2-F8 restent disponibles (juke-box et médias).
 Contrôles : `--screenshot partie f.bmp` (avec `MAUPITI_CLICKS="x,y;…"`, x négatif pour attendre, et `MAUPITI_ZONES="n;…"`
-pour des changements de décor déjà faits), `--logique N trace.txt`, `--controle-trajets P/N`, `--controle-actions P/N` et
-`--controle-actions-ciblees P/N`, `--controle-temps P/N`, `--controle-filatures P/N`,
-`--controle-interrogatoires P/N`, `--controle-fins P/N`, `--controle-menus P/N`, `--controle-lieux P/N`, `--controle-sons P/N`, `--controle-visages P/N`, `--controle-transitions P/N`, `--controle-voix P/N`, `--controle-decors P/N` (partie P sur N : réécriture et logique d'origine jouées côte à côte, docs/architecture.md § 17 ; pour le développement : il faut
-`MAUPITI1.EXE` de la version PC dans `originals/`, exécuté par le 8086 de `src/logic`),
-`MAUPITI_HASARD=n` (tirages au sort d'une capture : change par exemple les transitions choisies),
-`MAUPITI_DEBUG=1` (services non écrits et leurs paramètres).
+pour des changements de décor déjà faits), `MAUPITI_HASARD=n` (tirages au sort d'une capture : change par exemple les transitions choisies),
+`MAUPITI_DEBUG=1` (services non écrits et leurs paramètres), `--textes FICHIER` (textes du jeu en JSON).
+
+## Contrôles
+
+`make controles` (ou `bash engine/controles/lancer.sh`, moins d'une minute) joue des centaines de parties, sons, visages, transitions
+et décors, et compare chaque résultat à son empreinte dans `engine/controles/empreintes.txt`. Ces empreintes ont été
+relevées sur le moteur au moment où il venait d'être comparé aux programmes d'origine émulés (docs/architecture.md § 18).
+
+* Un écart signale que le jeu a changé, pas qu'il a tort : si le changement est voulu et vérifié, noter les nouvelles
+  empreintes avec `lancer.sh --noter`.
+* Une partie seule : `--controle-trajets P/N` (partie P sur N), de même `actions`, `actions-ciblees`, `temps`, `filatures`,
+  `interrogatoires`, `fins`, `menus`, `lieux`, `sons`, `visages`, `voix`, `transitions`, `decors`.

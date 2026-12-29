@@ -3,11 +3,11 @@
 #include <algorithm>
 
 #include "game.hpp"
-#include "logic/legacy.hpp"
+#include "logic/variables.hpp"
 
 namespace maupiti {
 
-using namespace legacy;
+using namespace vars;
 
 namespace {
 

@@ -1,6 +1,6 @@
 # Répliques par personnage (relevé de l'oracle)
 
-Généré par `tools/emu/attribution.py` à partir de l'exploration des menus d'interrogatoire (`tools/emu/explore.py`) et des matrices de la logique (`tools/maupiti/pc/dialogues.py`). Numéro de réplique *k* = texte **1138 + k**. Seuls des numéros figurent ici (aucun texte du jeu).
+Généré (outils retirés depuis, voir docs/architecture.md § 18) par `tools/emu/attribution.py` à partir de l'exploration des menus d'interrogatoire (`tools/emu/explore.py`) et des matrices de la logique (`tools/maupiti/pc/dialogues.py`). Numéro de réplique *k* = texte **1138 + k**. Seuls des numéros figurent ici (aucun texte du jeu).
 
 * 447 répliques sur 450 atteintes, dont 217 dites par plusieurs personnages ;
 * 3 non atteintes (autres modes : montrer, donner, soudoyer, tabasser, événements, fins… à explorer).

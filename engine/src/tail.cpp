@@ -3,11 +3,11 @@
 #include <algorithm>
 
 #include "game.hpp"
-#include "logic/legacy.hpp"
+#include "logic/variables.hpp"
 
 namespace maupiti {
 
-using namespace legacy;
+using namespace vars;
 
 namespace {
 
@@ -59,7 +59,7 @@ logic::Task<int> Game::tail_choice() {
                 const int left = t.word(0xF6, 2 * (k - 1));
                 if (in.x > left && in.x < left + t.word(0xF6, 2 * (k - 1) + 1)) co_return k;
             }
-        co_await bridge_.next_slice();
+        co_await runner_.next_slice();
     }
 }
 
@@ -189,7 +189,7 @@ void Game::leave_map() {
 
 logic::Task<> Game::tail_from_menu(int person, uint32_t result) {
     const Tail r = co_await tail(person);
-    host_.cpu().ww(result, static_cast<uint16_t>(r));   // 1 : il vous interpelle, 2 : il se méfie déjà
+    host_.memory().ww(result, static_cast<uint16_t>(r));   // 1 : il vous interpelle, 2 : il se méfie déjà
 }
 
 }  // namespace maupiti

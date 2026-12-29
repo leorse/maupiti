@@ -35,20 +35,17 @@
 #include "atari_sound.hpp"
 #include "crash_log.hpp"
 #include "debug.hpp"
-#include "decor_check.hpp"
-#include "effect_check.hpp"
 #include "extract.hpp"
-#include "face_check.hpp"
 #include "audio.hpp"
 #include "jukebox.hpp"
 #include "media.hpp"
-#include "logic/host.hpp"
+#include "media_check.hpp"
 #include "game.hpp"
 #include "intro.hpp"
 #include "pack.hpp"
+#include "prints.hpp"
 #include "screen.hpp"
-#include "sound_check.hpp"
-#include "travel_check.hpp"
+#include "game_check.hpp"
 #include "ui.hpp"
 
 using namespace maupiti;
@@ -187,6 +184,26 @@ void compose(Screen& scr, const Pack& pack, const ViewState& v) {
         scr.text(pack.font8(), pack.texts()[v.text], 8, 181, st_to_argb(pal[15]), 250);
 }
 
+// --textes : textes du jeu (disquettes Atari) en JSON, pour les outils de voix (tools/tts)
+int dump_texts(const Pack& pack, const fs::path& out) {
+    if (out.has_parent_path()) fs::create_directories(out.parent_path());
+    std::ofstream f(out, std::ios::binary);
+    f << "[";
+    for (size_t k = 0; k < pack.texts().size(); ++k) {
+        f << (k ? ",\n" : "\n") << " {\"id\": " << k << ", \"text\": \"";
+        for (const char c : utf8_from_glyphs(pack.texts()[k])) {
+            if (c == '\n') f << "\\n";
+            else if (c == '"' || c == '\\') f << '\\' << c;
+            else f << c;
+        }
+        f << "\"}";
+    }
+    f << "\n]\n";
+    if (!f) throw std::runtime_error(out.string() + " : écriture impossible");
+    std::printf("%zu textes dans %s\n", pack.texts().size(), out.string().c_str());
+    return 0;
+}
+
 constexpr const char* kTestSave = "sauvegardes/essai.mau";   // mode de test : la vraie sauvegarde n'est pas touchée
 
 // Début de partie demandé en ligne de commande (--lieu, --heure, --interroger)
@@ -269,7 +286,7 @@ int main(int argc, char** argv) {
     fs::path pack_dir = "data", originals_dir;
     bool extract_only = false, interactive = true;   // interactive : fenêtre de jeu (sinon outil en ligne de commande)
     int shot_room = -1;
-    fs::path shot_file, dump_dir;
+    fs::path shot_file, dump_dir, texts_file;
     int say = -1, say_speaker = -1;
     bool original_voices = false;
     bool viewer_only = false, test_mode = false;
@@ -284,7 +301,7 @@ int main(int argc, char** argv) {
         if ((a == "--data" || a == "--pack") && i + 1 < argc) pack_dir = argv[++i];
         else if (a == "--originals" && i + 1 < argc) originals_dir = argv[++i];
         else if (a == "--extract") extract_only = true;
-        else if (a == "--logique" || a == "--anims" || a.starts_with("--controle-")) interactive = false;   // traités plus bas
+        else if (a == "--anims" || a.starts_with("--controle-")) interactive = false;   // traités plus bas
         else if (a == "--screenshot" && i + 2 < argc) {
             const std::string what = argv[++i];        // n° de lieu, « title » ou « start » (nouvelle partie)
             shot_room = what == "title" ? -2 : what == "start" ? -3 : what == "musiques" ? -4
@@ -296,6 +313,7 @@ int main(int argc, char** argv) {
             shot_file = argv[++i];
         }
         else if (a == "--dump-indices" && i + 1 < argc) dump_dir = argv[++i];
+        else if (a == "--textes" && i + 1 < argc) { texts_file = argv[++i]; interactive = false; }
         else if (a == "--say" && i + 1 < argc) say = std::stoi(argv[++i]);
         else if (a == "--speaker" && i + 1 < argc) say_speaker = std::stoi(argv[++i]);
         else if (a == "--voix" && i + 1 < argc) {
@@ -308,6 +326,7 @@ int main(int argc, char** argv) {
         }
         else if (a == "--viewer") viewer_only = true;
         else if (a == "--test") test_mode = true;
+        else if (a == "--noter") PrintBook::record = true;
         else if ((a == "--lieu" || a == "--interroger") && i + 1 < argc) {
             const int n = std::atoi(argv[++i]);
             const bool room = a == "--lieu";
@@ -354,37 +373,6 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (!son_what.empty()) return render_atari_wav(pack_dir / "atari", son_what, son_out, son_seconds);
-    // contrôles : logique de la version PC, parmi les fichiers d'origine
-    auto reference = [&]() -> fs::path {
-        const fs::path root = originals_dir.empty() ? fs::path("originals") : originals_dir;
-        std::error_code ec;
-        for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec))
-            if (it->path().filename() == "MAUPITI1.EXE") return it->path();
-        return root / "MAUPITI1.EXE";
-    };
-    for (int i = 1; i + 2 < argc; ++i)
-        if (std::string(argv[i]) == "--logique") {           // trace des N premiers services de la logique PC
-            const long long n = std::stoll(argv[i + 1]);
-            std::ofstream out(argv[i + 2]);
-            logic::Host host(pack_dir / "atari");
-            if (!host.load_reference(reference())) { std::fprintf(stderr, "%s\n", host.error().c_str()); return 1; }
-            host.random_mode = 1;                            // hasard figé : comparable à l'oracle
-            long long count = 0;
-            host.on_trace = [&](int svc, const std::vector<uint16_t>& w) {
-                if (++count > n) { host.cpu().stop = true; return; }
-                out << svc;
-                for (uint16_t x : w) { char b[8]; std::snprintf(b, sizeof b, " %04X", x); out << b; }
-                out << '\n';
-            };
-            if (!host.boot()) { std::fprintf(stderr, "%s\n", host.error().c_str()); return 1; }
-            while (count < n && host.cpu().steps < 400'000'000ULL) {
-                host.run(1'000'000);
-                if (host.waiting()) break;
-            }
-            std::printf("%lld services, %llu instructions\n", std::min(count, n),
-                        static_cast<unsigned long long>(host.cpu().steps));
-            return 0;
-        }
     for (int i = 1; i < argc; ++i)
         if (std::string(argv[i]) == "--anims") {             // diagnostic : animations chargées par lieu
             const Pack pk(pack_dir);
@@ -401,17 +389,18 @@ int main(int argc, char** argv) {
     try {
         const Pack pack(pack_dir);
         if (!dump_dir.empty()) return dump_indices(pack, dump_dir);
+        if (!texts_file.empty()) return dump_texts(pack, texts_file);
         for (int i = 1; i + 1 < argc; ++i)
             if (const std::string what = argv[i]; what.starts_with("--controle-")) {     // P/N : partie P (à partir de 0) sur N
                 int part = 0, parts = 1;
                 std::sscanf(argv[i + 1], "%d/%d", &part, &parts);
                 parts = std::max(1, parts);
+                PrintBook::file = "engine/controles/empreintes.txt";
                 if (what == "--controle-sons") return check_sounds(pack_dir / "atari", part, parts) ? 1 : 0;
                 if (what == "--controle-transitions") return check_effects(pack_dir / "atari", part, parts) ? 1 : 0;
                 if (what == "--controle-voix") return check_voices(pack_dir / "atari", part, parts) ? 1 : 0;
                 if (what == "--controle-visages") return check_faces(pack_dir / "atari", part, parts) ? 1 : 0;
                 if (what == "--controle-decors") return check_decors(pack, pack_dir, part, parts) ? 1 : 0;
-                Game::reference = reference();
                 return (what == "--controle-trajets" ? check_travel(pack, pack_dir, part, parts)
                         : what == "--controle-temps" ? check_clock(pack, pack_dir, part, parts)
                         : what == "--controle-interrogatoires" ? check_talks(pack, pack_dir, part, parts)
@@ -475,8 +464,7 @@ int main(int argc, char** argv) {
                         }
                         const auto st = game.state();
                         if (std::getenv("MAUPITI_DEBUG"))
-                            std::printf("    cpu %04X:%04X bloqué %d\n", game.host().cpu().s[x86::CS],
-                                        game.host().cpu().ip, game.blocked() ? 1 : 0);
+                            std::printf("    bloqué %d\n", game.blocked() ? 1 : 0);
                         std::printf("%3d s réelles : lieu %d, %s, forme %d\n", t, st[0],
                                     GameTime{st[1], st[2]}.str().c_str(), st[3]);
                     }

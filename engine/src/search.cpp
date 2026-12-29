@@ -3,11 +3,11 @@
 #include <algorithm>
 
 #include "game.hpp"
-#include "logic/legacy.hpp"
+#include "logic/variables.hpp"
 
 namespace maupiti {
 
-using namespace legacy;
+using namespace vars;
 
 namespace {
 constexpr int kNothingFound = 2, kDone = 4, kGroundBag = 8, kHandsFull = 0x13D;
@@ -107,7 +107,7 @@ logic::Task<int> Game::object_dialog(Place where, int index, int slot) {
                 }
             }
             if (in.button || ds8(kEnd) || ds8(kOwnerHere)) break;
-            co_await bridge_.next_slice();
+            co_await runner_.next_slice();
         }
         if (ds16(kButton) == kAct) restore();
         if (ds8(kEnd) || ds8(kOwnerHere)) co_return choice;
@@ -174,7 +174,7 @@ logic::Task<int> Game::object_dialog(Place where, int index, int slot) {
                     in = host_.read_input();
                     set_ds16(kMouseX, in.x);
                     set_ds16(kMouseY, in.y);
-                    if (in.button != 1) co_await bridge_.next_slice();
+                    if (in.button != 1) co_await runner_.next_slice();
                 } while (in.button != 1);
                 set_ds16(kMouseX, in.x + 14);       // bout du doigt
                 call_service(22, {});

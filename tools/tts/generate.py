@@ -5,7 +5,7 @@ Usage :
     python tools/tts/generate.py TEXTS_JSON OUT_DIR [--engine piper|windows]
                                  [--voice NOM] [--ids 1500-1588,35,41 | --all] [--force]
 
-TEXTS_JSON : out/pc/texts.json (produit par extract_pc.py)
+TEXTS_JSON : out/textes.json (produit par engine/build/maupiti.exe --textes out/textes.json)
 OUT_DIR    : dossier de sortie, un fichier NNNN.wav par texte (ex. out/pack/voice)
 Par défaut, seules les répliques parlées des personnages sont générées (tools/tts/lines.py) ;
 l'interface, le narrateur, les documents et le quiz étaient muets dans le jeu d'origine.

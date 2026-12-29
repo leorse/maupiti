@@ -1,4 +1,4 @@
-#include "travel_check.hpp"
+#include "game_check.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "game.hpp"
+#include "prints.hpp"
 
 namespace maupiti {
 
@@ -45,18 +46,15 @@ GameState start_of(const Pack& pack, const Case& c) {
     return s;
 }
 
-struct Outcome {
-    std::vector<uint8_t> vars;
-    std::vector<uint32_t> image;
-    int room, half_hour, step, energy, confidence;
-    bool ended;
-};
+// Ce que le joueur a sous les yeux et l'état de la partie
+void observe(Print& print, Game& game, const std::string& label);
 
-Outcome play(const Pack& pack, const std::filesystem::path& dir, const Case& c, bool original) {
+struct Outcome { int room; bool ended; };
+
+Outcome play(const Pack& pack, const std::filesystem::path& dir, const Case& c, Print& print) {
     Game game(pack, dir, nullptr);
-    game.original_logic = original;
     game.transitions = false;
-    game.moving_sprites = false;                    // départs décalés de quelques trames d'une logique à l'autre
+    game.moving_sprites = false;
     game.clock_stopped = true;                      // seul le trajet fait passer le temps
     game.from = start_of(pack, c);
     if (!game.start()) throw std::runtime_error(game.error());
@@ -70,17 +68,10 @@ Outcome play(const Pack& pack, const std::filesystem::path& dir, const Case& c, 
     run(14);
     if (c.point[0] >= 0) { game.click(c.point[0], c.point[1]); run(20); }
     run(30);
-    Outcome o;
-    auto& cpu = game.host().cpu();
+    observe(print, game, "arrivée");
+    auto& memory = game.host().memory();
     const uint32_t base = game.host().zone() - 0x166;
-    for (int a = kFirstVar; a <= kLastVar; ++a) o.vars.push_back(cpu.rb(base + a));
-    Screen scr;
-    game.render(scr);
-    o.image = scr.pixels();
-    const GameState s = game.live();
-    o.room = s.room; o.half_hour = s.half_hour; o.step = s.step; o.energy = s.energy; o.confidence = s.confidence;
-    o.ended = cpu.rb(base + 0x134) != 0 || cpu.rb(base + 0x86) != 0;
-    return o;
+    return {game.live().room, memory.rb(base + 0x134) != 0 || memory.rb(base + 0x86) != 0};
 }
 
 std::vector<Case> cases(const Pack& pack) {
@@ -109,36 +100,24 @@ std::vector<Case> cases(const Pack& pack) {
 
 int check_travel(const Pack& pack, const std::filesystem::path& dir, int part, int parts) {
     const auto all = cases(pack);
+    PrintBook book("trajets");
     int done = 0, bad = 0, moved = 0, ended = 0;
     for (size_t i = 0; i < all.size(); ++i) {
         if (static_cast<int>(i % parts) != part) continue;
         const Case& c = all[i];
-        const Outcome a = play(pack, dir, c, true), b = play(pack, dir, c, false);
+        Print print;
+        const Outcome o = play(pack, dir, c, print);
         ++done;
-        moved += a.room != c.room;
-        ended += a.ended;
-        std::string diff;
-        int count = 0;
-        for (size_t k = 0; k < a.vars.size(); ++k)
-            if (a.vars[k] != b.vars[k] && ++count <= 12) {
-                char t[32];
-                std::snprintf(t, sizeof t, " %zX:%02X/%02X", k + kFirstVar, a.vars[k], b.vars[k]);
-                diff += t;
-            }
-        size_t pixels = 0;
-        for (size_t k = 0; k < a.image.size(); ++k) pixels += a.image[k] != b.image[k];
-        if (!count && !pixels) continue;
-        ++bad;
-        std::printf("lieu %d ligne %d à %s%s point %d,%d : lieu %d/%d, %d variables%s, %zu points\n", c.room, c.line + 1,
-                    GameTime{c.half_hour, 2}.str().c_str(), c.loaded ? " (chargé)" : "", c.point[0], c.point[1], a.room,
-                    b.room, count, diff.c_str(), pixels);
+        moved += o.room != c.room;
+        ended += o.ended;
+        bad += book.check(std::to_string(i), print);
     }
-    std::printf("part %d/%d : %d trajets, %d arrivés ailleurs, %d fins ou pertes de connaissance, %d différents\n", part,
+    std::printf("part %d/%d : %d trajets, %d arrivés ailleurs, %d fins ou pertes de connaissance, %d différents de leur empreinte\n", part,
                 parts, done, moved, ended, bad);
     return bad;
 }
 
-// --- actions : une longue suite d'actions dans chaque lieu, jouée en parallèle par les deux logiques ---
+// --- actions : une longue suite d'actions dans chaque lieu, comparée à son empreinte ---
 
 namespace {
 
@@ -275,29 +254,35 @@ std::vector<Step> targeted(const Pack& pack, const GameState& start, std::mt1993
 struct Player {
     const LogicTables& tables;
     Game game;
+    // empreinte de la partie, comparée quand elle se termine
+    struct Kept { PrintBook& book; std::string key; int& bad; };
+    Kept kept;
+    Print print;
     // wary, last : personnage qui se méfie, dernier interrogé ; stay : garde l'interrogatoire commencé dès l'arrivée
-    Player(const Pack& pack, const std::filesystem::path& dir, const GameState& s, bool original, bool stay = false,
-           int wary = -1, int last = -1) : tables(pack.tables()), game(pack, dir, nullptr) {
-        game.original_logic = original;
+    Player(const Pack& pack, const std::filesystem::path& dir, const GameState& s, Kept k, bool stay = false,
+           int wary = -1, int last = -1) : tables(pack.tables()), game(pack, dir, nullptr), kept(std::move(k)) {
         game.quick_speech = true;
-        game.moving_sprites = false;                // même code des deux côtés, mais départs décalés de quelques trames
+        game.moving_sprites = false;
         game.clock_stopped = true;
         game.save_file = std::filesystem::temp_directory_path() / "maupiti-controle" /
-                         (std::to_string(std::random_device{}()) + (original ? "o" : "r") + ".mau");
+                         (std::to_string(std::random_device{}()) + ".mau");
         game.from = s;
         game.on_voice = [this](int, const std::vector<uint16_t>& w) {
             for (size_t k = 0; k < std::min<size_t>(w.size(), 4); ++k) said += " " + std::to_string(static_cast<int16_t>(w[k]));
         };
         if (!game.start()) throw std::runtime_error(game.error());
         if (stay) {
-            auto& cpu = game.host().cpu();
+            auto& memory = game.host().memory();
             const uint32_t ds = game.host().zone() - 0x166;
-            cpu.ww(ds + 0x7E, static_cast<uint16_t>(wary));
-            cpu.ww(ds + 0x80, static_cast<uint16_t>(last));
+            memory.ww(ds + 0x7E, static_cast<uint16_t>(wary));
+            memory.ww(ds + 0x80, static_cast<uint16_t>(last));
         }
         run(6);
         if (!stay) leave_talk();                    // quelqu'un prend la parole dès l'arrivée
     }
+    ~Player() { kept.bad += kept.book.check(kept.key, print); }
+    Player(const Player&) = delete;
+    Player& operator=(const Player&) = delete;
     void run(int slices) { for (int k = 0; k < slices; ++k) game.update(50); }
     void play(const Step& s) {
         if (s.hand > -2) hold(s.hand);
@@ -309,17 +294,16 @@ struct Player {
         run(6);
         leave_talk();
     }
-    // met un objet en main, et son nom comme le fait le jeu (main vide : l'original lit avant la table un nom jamais affiché)
+    // met un objet en main, et son nom comme le fait le jeu
     void hold(int object) {
         GameState g = game.live();
         g.hand = static_cast<int16_t>(object);
         game.set_live(g);
         auto& host = game.host();
         const uint32_t ds = host.zone() - 0x166;
-        const uint32_t at = host.cpu().rw(ds + 0x10C) | static_cast<uint32_t>(host.cpu().rw(ds + 0x10E)) << 16;
+        const uint32_t at = host.memory().rw(ds + 0x10C) | static_cast<uint32_t>(host.memory().rw(ds + 0x10E)) << 16;
         host.set_be16(at, static_cast<uint16_t>(object < 0 ? 0xFF : tables.beyond(0xC6, object)));
     }
-    // d'abord x, puis y : la logique d'origine les lit l'un après l'autre, et la souris bougerait entre les deux
     void hover(int x, int y) { game.mouse(x, 100); run(3); game.mouse(x, y); run(8); }
     void leave_talk() { for (int k = 0; k < 6 && game.talk().active; ++k) { ++stops; game.click(300, 6); run(12); } }   // « Stop »
     void click(int x, int y, int slices, int button = 1) { game.click(x, y, button); run(slices); }
@@ -327,73 +311,35 @@ struct Player {
     void let_pass(int ticks) {
         auto& host = game.host();
         const uint32_t ds = host.zone() - 0x166;
-        const uint32_t at = host.cpu().rw(ds + 0xE0) | static_cast<uint32_t>(host.cpu().rw(ds + 0xE2)) << 16;
+        const uint32_t at = host.memory().rw(ds + 0xE0) | static_cast<uint32_t>(host.memory().rw(ds + 0xE2)) << 16;
         host.set_be16(at, static_cast<uint16_t>(host.be16(at) + ticks));
         run(8);
         leave_talk();
     }
     int stops = 0;
     std::string said;                               // répliques prononcées : numéro et hauteur de la voix
-    uint8_t var(int a) { return game.host().cpu().rb(game.host().zone() - 0x166 + static_cast<uint32_t>(a)); }
+    uint8_t var(int a) { return game.host().memory().rb(game.host().zone() - 0x166 + static_cast<uint32_t>(a)); }
     bool over() { return var(0x134) || var(0x86) || var(0x132); }
 };
 
-// Variables et points de l'écran qui diffèrent d'une partie à l'autre ; vide : aucun
-std::string differences(Player& a, Player& b) {
-    std::string diff;
-    int count = 0;
-    for (int v = kFirstVar; v <= kLastVar; ++v)
-        if (a.var(v) != b.var(v) && ++count <= 14) {
-            char t[32];
-            std::snprintf(t, sizeof t, " %X:%02X/%02X", v, a.var(v), b.var(v));
-            diff += t;
-        }
+void observe(Print& print, Game& game, const std::string& label) {
+    auto& memory = game.host().memory();
+    const uint32_t ds = game.host().zone() - 0x166;
+    for (int v = kFirstVar; v <= kLastVar; ++v) print.number(memory.rb(ds + static_cast<uint32_t>(v)));
     // tables hors de ces variables : noms du sac et de l'objet en main, reflets (images, places), bornes de la souris
-    static constexpr struct { const char* name; int pointer, from, size; } kTables[] = {
-        {"sac", 0x108, 0, 10}, {"main", 0x10C, 0, 2}, {"reflets", 0x110, 0, 20}, {"reflets x", 0x114, 0, 10}, {"reflets y", 0x118, 0, 10},
-        {"bornes", 0xDC, 0x0C, 8}};
+    static constexpr struct { int pointer, from, size; } kTables[] = {{0x108, 0, 10}, {0x10C, 0, 2}, {0x110, 0, 20}, {0x114, 0, 10}, {0x118, 0, 10}, {0xDC, 0x0C, 8}};
     for (const auto& table : kTables) {
-        auto bytes = [&](Player& p) {
-            auto& cpu = p.game.host().cpu();
-            const uint32_t ds = p.game.host().zone() - 0x166 + static_cast<uint32_t>(table.pointer);
-            const uint32_t at = (static_cast<uint32_t>(cpu.rw(ds + 2)) << 16 | cpu.rw(ds)) + static_cast<uint32_t>(table.from);
-            std::vector<uint8_t> out;
-            for (int k = 0; k < table.size; ++k) out.push_back(cpu.rb(at + static_cast<uint32_t>(k)));
-            // place vide : l'original lit avant la table des noms, et n'affiche jamais ce nom
-            const GameState s = p.game.live();
-            for (size_t k = 0; k < out.size() && table.pointer <= 0x10C && table.pointer >= 0x108; ++k)
-                if ((table.pointer == 0x10C ? s.hand : s.bag[k / 2]) == -1) out[k] = 0;
-            return out;
-        };
-        const auto one = bytes(a), two = bytes(b);
-        if (one == two) continue;
-        ++count;
-        diff += std::string(" ") + table.name + ":";
-        for (const auto* v : {&one, &two}) {
-            if (v == &two) diff += "/";
-            for (const uint8_t x : *v) { char t[4]; std::snprintf(t, sizeof t, "%02X", x); diff += t; }
-        }
+        const uint32_t p = ds + static_cast<uint32_t>(table.pointer);
+        const uint32_t at = (static_cast<uint32_t>(memory.rw(p + 2)) << 16 | memory.rw(p)) + static_cast<uint32_t>(table.from);
+        for (int k = 0; k < table.size; ++k) print.number(memory.rb(at + static_cast<uint32_t>(k)));
     }
-    size_t pixels = 0;
-    Screen sa, sb;
-    for (int more = 0; more < 4; ++more) {          // une animation en cours peut être décalée d'une image
-        a.game.render(sa);
-        b.game.render(sb);
-        pixels = 0;
-        for (size_t k = 0; k < sa.pixels().size(); ++k) pixels += sa.pixels()[k] != sb.pixels()[k];
-        if (!pixels) break;
-        a.run(20);
-        b.run(20);
-    }
-    if (!count && !pixels) return {};
-    if (const char* f = std::getenv("MAUPITI_ECARTS")) {
-        sa.save_bmp(std::string(f) + "_original.bmp");
-        sb.save_bmp(std::string(f) + "_reecrit.bmp");
-    }
-    return " " + std::to_string(count) + " variables" + diff + ", " + std::to_string(pixels) + " points";
+    Screen shot;
+    game.render(shot);
+    print.bytes(shot.pixels().data(), shot.pixels().size() * sizeof shot.pixels()[0]);
+    print.step(label);
 }
 
-// L'interrogatoire en cours, pour la comparaison
+// L'interrogatoire en cours
 std::string talk_of(Player& p) {
     const auto& k = p.game.talk();
     const std::string voices = " voix" + std::exchange(p.said, {});
@@ -402,10 +348,16 @@ std::string talk_of(Player& p) {
            " humeur " + std::to_string(k.mood) + " contrainte " + std::to_string(k.pressure) + (k.refuses ? " refuse" : "") + voices;
 }
 
+void observe(Player& p, const std::string& label, bool talking = false) {
+    if (talking) p.print.text(talk_of(p));
+    observe(p.print, p.game, label);
+}
+
 }  // namespace
 
 int check_actions(const Pack& pack, const std::filesystem::path& dir, int part, int parts, int length, bool aimed) {
     static constexpr int kHours[] = {20, 32, 50, 27, 57, 71};
+    PrintBook book(aimed ? "actions-ciblees" : "actions");
     int done = 0, bad = 0, suites = 0, n = 0;
     std::map<std::string, int> effective;           // actions qui ont changé l'état de la partie, par verbe
     for (int room = 1; room <= LogicTables::kRooms; ++room) {
@@ -422,36 +374,25 @@ int check_actions(const Pack& pack, const std::filesystem::path& dir, int part, 
                 for (auto& c : s.hideouts) c = {static_cast<int16_t>(secret), -1, -1, -1, -1};
             }
             ++suites;
-            auto a = std::make_unique<Player>(pack, dir, s, true), b = std::make_unique<Player>(pack, dir, s, false);
-            std::string before = "-";
+            Player player(pack, dir, s, {book, std::to_string(room) + "." + std::to_string(variant), bad});
             int played = 0, last = 0, stuck = 0;
             for (const Step& step : aimed ? targeted(pack, s, rng, secret) : script(pack, s, rng, length)) {
-                const GameState was = a->game.live();
-                if (a->game.talk().active) ++stuck;
-                a->play(step);
-                b->play(step);
+                const GameState was = player.game.live();
+                if (player.game.talk().active) ++stuck;
+                player.play(step);
                 ++done;
                 ++played;
-                const std::string diff = differences(*a, *b);
-                const GameState now = a->game.live();
+                observe(player, step.name);
+                const GameState now = player.game.live();
                 if (now.to_logic() != was.to_logic()) last = played, ++effective[step.name.substr(0, step.name.find(' '))];
-                if (!diff.empty()) {
-                    ++bad;
-                    std::printf("lieu %d suite %d à %s, main %d, %s (après %s) :%s\n", room, variant,
-                                GameTime{was.half_hour, was.step}.str().c_str(), step.hand > -2 ? step.hand : was.hand,
-                                step.name.c_str(), before.c_str(), diff.c_str());
-                    std::fflush(stdout);
-                    break;
-                }
-                before = step.name;
-                if (a->over()) break;
+                if (player.over()) break;
             }
             if (const char* f = std::getenv("MAUPITI_SUITES")) {      // pour repérer une partie qui ne répond plus
                 Screen sa;
-                a->game.render(sa);
+                player.game.render(sa);
                 sa.save_bmp(std::string(f) + "_" + std::to_string(room) + "_" + std::to_string(variant) + ".bmp");
                 std::printf("lieu %d suite %d : %d actions, dernier effet à la %de, %d clics sur « Stop », %d bloquées, fin de partie %d\n", room, variant, played, last,
-                            a->stops, stuck, a->over());
+                            player.stops, stuck, player.over());
             }
         }
     }
@@ -466,6 +407,7 @@ int check_actions(const Pack& pack, const std::filesystem::path& dir, int part, 
 int check_clock(const Pack& pack, const std::filesystem::path& dir, int part, int parts) {
     const LogicTables& t = pack.tables();
     int done = 0, bad = 0, games = 0, n = 0;
+    PrintBook book("temps");
     std::map<int, int> endings;                     // textes de fin rencontrés
     for (int room = 1; room <= LogicTables::kRooms; ++room) {
         if (t.zones(room, false).empty()) continue;
@@ -484,25 +426,18 @@ int check_clock(const Pack& pack, const std::filesystem::path& dir, int part, in
                     s.energy = static_cast<int16_t>(3 + rng() % 40);
                 }
                 ++games;
-                auto a = std::make_unique<Player>(pack, dir, s, true), b = std::make_unique<Player>(pack, dir, s, false);
-                while (!a->over() && from < until) {
-                    const GameState was = a->game.live();
+                Player player(pack, dir, s, {book, std::to_string(room) + "." + std::to_string(variant) + "." + std::to_string(from), bad});
+                while (!player.over() && from < until) {
+                    const GameState was = player.game.live();
                     // une demi-heure le plus souvent, parfois cinq minutes ou plus d'une heure
                     // (pas au-delà de minuit : l'original y lirait après la fin de ses tables, partie déjà finie)
                     const int ticks = std::array{360, 360, 360, 60, 95, 800}[rng() % (was.half_hour < 91 ? 6 : 5)];
-                    a->let_pass(ticks);
-                    b->let_pass(ticks);
+                    player.let_pass(ticks);
                     ++done;
-                    const std::string diff = differences(*a, *b);
-                    from = std::max<int>(from, a->game.live().half_hour);
-                    if (diff.empty()) continue;
-                    ++bad;
-                    std::printf("lieu %d suite %d, %d de %s à %s :%s\n", room, variant, ticks,
-                                GameTime{was.half_hour, was.step}.str().c_str(), a->game.live().time().str().c_str(), diff.c_str());
-                    std::fflush(stdout);
-                    break;
+                    observe(player, "attendre " + std::to_string(ticks));
+                    from = std::max<int>(from, player.game.live().half_hour);
                 }
-                if (a->over()) ++endings[a->var(0x76)];
+                if (player.over()) ++endings[player.var(0x76)];
                 ++from;
             }
         }
@@ -520,6 +455,7 @@ int check_tails(const Pack& pack, const std::filesystem::path& dir, int part, in
     const LogicTables& t = pack.tables();
     int tails = 0, steps = 0, bad = 0, n = 0;
     std::map<std::string, int> ends;
+    PrintBook book("filatures");
     for (int h = GameTime::kFirst; h < 92; ++h)
         for (int person = 0; person < LogicTables::kPersons; ++person) {
             const int room = t.person_room(h, person);
@@ -527,39 +463,28 @@ int check_tails(const Pack& pack, const std::filesystem::path& dir, int part, in
             if (n++ % parts != part) continue;
             std::mt19937 rng(static_cast<unsigned>(h * 10 + person));
             const GameState s = start_of(pack, {room, 0, h, false});
-            auto a = std::make_unique<Player>(pack, dir, s, true), b = std::make_unique<Player>(pack, dir, s, false);
-            for (const uint32_t draws = rng() % 50; auto* p : {a.get(), b.get()})
-                for (uint32_t k = 0; k < draws; ++k) p->game.host().random(0, 9);      // d'autres hasards
+            Player player(pack, dir, s, {book, std::to_string(h) + "." + std::to_string(person), bad});
+            for (uint32_t k = 0, draws = rng() % 50; k < draws; ++k)
+                player.game.host().random(0, 9);      // d'autres hasards
             const auto name = t.person_click(person), menu = t.question_click();
             std::string end = "sans suite";
             for (int step = -2; step < 9; ++step) {
                 const int k = step < 8 && rng() % 6 ? 0 : 1;        // continuer, ou arrêter
                 const bool right = step > 1 && !(rng() % 4);
-                for (auto* p : {a.get(), b.get()}) {
-                    if (step == -2) p->click(name[0], name[1], 8);
-                    else if (step == -1) p->click(menu[0], menu[1] + 12, 60);
-                    else if (right) p->click(150, 100, 60, 2);
-                    else p->click(t.word(0xF6, 2 * k) + 5, 6, 60);
+                {
+                    if (step == -2) player.click(name[0], name[1], 8);
+                    else if (step == -1) player.click(menu[0], menu[1] + 12, 60);
+                    else if (right) player.click(150, 100, 60, 2);
+                    else player.click(t.word(0xF6, 2 * k) + 5, 6, 60);
                 }
-                if (step == -1 && a->game.on_map()) { ++tails; end = "en cours"; }
-                const std::string diff = differences(*a, *b);
-                if (!diff.empty()) {
-                    ++bad;
-                    end = "différente";
-                    std::printf("personnage %d à %s, lieu %d, étape %d :%s\n", person, GameTime{h, 2}.str().c_str(), room, step, diff.c_str());
-                    std::fflush(stdout);
-                    break;
-                }
+                if (step == -1 && player.game.on_map()) { ++tails; end = "en cours"; }
+                observe(player, "étape " + std::to_string(step));
                 if (step < -1) continue;
-                if (a->game.on_map()) { ++steps; continue; }
+                if (player.game.on_map()) { ++steps; continue; }
                 if (end != "en cours") break;
-                end = a->over() ? "fin de partie" : a->game.talk().active ? "surpris" : k && !right ? "arrêtée" : "perdu de vue";
-                for (auto* p : {a.get(), b.get()}) { p->leave_talk(); p->click(150, 100, 60); p->leave_talk(); }
-                const std::string after = differences(*a, *b);
-                if (!after.empty()) {
-                    ++bad;
-                    std::printf("personnage %d à %s, lieu %d, au retour (%s) :%s\n", person, GameTime{h, 2}.str().c_str(), room, end.c_str(), after.c_str());
-                }
+                end = player.over() ? "fin de partie" : player.game.talk().active ? "surpris" : k && !right ? "arrêtée" : "perdu de vue";
+                player.leave_talk(); player.click(150, 100, 60); player.leave_talk();
+                observe(player, "retour");
                 break;
             }
             ++ends[end];
@@ -578,6 +503,7 @@ int check_talks(const Pack& pack, const std::filesystem::path& dir, int part, in
     std::map<std::string, int> kinds;
     std::set<std::pair<int, int>> replies;          // {personnage, texte} entendus
     std::set<int> stages;                           // règles franchies
+    PrintBook book("interrogatoires");
     for (int person = 0; person < LogicTables::kPersons; ++person)
         for (int variant = 0; variant < 24; ++variant) {
             if (n++ % parts != part) continue;
@@ -615,34 +541,24 @@ int check_talks(const Pack& pack, const std::filesystem::path& dir, int part, in
                 s.note_reply[k] = static_cast<int16_t>(w.said);
             }
             const int wary = pick(4) ? -1 : person, last = pick(4) ? -1 : person;
-            auto a = std::make_unique<Player>(pack, dir, s, true, true, wary, last), b = std::make_unique<Player>(pack, dir, s, false, true, wary, last);
-            const std::array<Player*, 2> both{a.get(), b.get()};
+            Player player(pack, dir, s, {book, std::to_string(person) + "." + std::to_string(variant), bad}, true, wary, last);
             const auto name = t.person_click(person), menu = t.question_click();
             auto title = [&](int k) { return t.word(0x10E, 2 * k) + 5; };
-            auto click = [&](int x, int y, int button = 1) { for (auto* p : both) p->click(x, y, 5, button); };
-            std::string what = "aborder", before = "-";
-            if (!a->game.talk().active) {
+            auto click = [&](int x, int y, int button = 1) { player.click(x, y, 5, button); };
+            std::string what = "aborder";
+            if (!player.game.talk().active) {
                 click(name[0], name[1]);
                 click(menu[0], menu[1]);
             } else ++visits;
-            for (auto* p : both) p->run(14);
-            const bool begun = a->game.talk().active;
+            player.run(14);
+            const bool begun = player.game.talk().active;
             begun ? ++talks : ++never;
             for (int step = 0; step < 40; ++step) {
-                const std::string diff = differences(*a, *b);
                 ++done;
                 ++kinds[what.substr(0, what.find(' '))];
-                if (a->game.talk().text > 0) replies.insert({person, a->game.talk().text});
-                const std::string talk_a = talk_of(*a), talk_b = talk_of(*b);
-                if (!diff.empty() || talk_a != talk_b) {
-                    ++bad;
-                    std::printf("personnage %d suite %d, lieu %d à %s, étape %d : %s (après %s) :%s\n    %s\n    %s\n", person, variant, room,
-                                GameTime{h, 2}.str().c_str(), step, what.c_str(), before.c_str(), diff.c_str(), talk_a.c_str(), talk_b.c_str());
-                    std::fflush(stdout);
-                    break;
-                }
-                if (!a->game.talk().active || a->over()) break;
-                before = what;
+                if (player.game.talk().text > 0) replies.insert({person, player.game.talk().text});
+                observe(player, what, true);
+                if (!player.game.talk().active || player.over()) break;
                 const int action = pick(24);
                 auto argue = [&](int k) {           // ouvre « Argumenter », puis choisit
                     click(title(2), 6);
@@ -680,17 +596,17 @@ int check_talks(const Pack& pack, const std::filesystem::path& dir, int part, in
                     if (step < 10 || pick(2)) { what = "stop"; if (step < 25) continue; click(title(3), 6); }
                     else {
                         what = "silence";
-                        for (auto* p : both) {
-                            auto& host = p->game.host();
+                        {
+                            auto& host = player.game.host();
                             const uint32_t ds = host.zone() - 0x166;
-                            host.set_be16(host.cpu().rw(ds + 0xE0) | static_cast<uint32_t>(host.cpu().rw(ds + 0xE2)) << 16, 400);
-                            p->run(4);
+                            host.set_be16(host.memory().rw(ds + 0xE0) | static_cast<uint32_t>(host.memory().rw(ds + 0xE2)) << 16, 400);
+                            player.run(4);
                         }
                     }
                 }
-                for (auto* p : both) p->run(10);
+                player.run(10);
             }
-            const GameState end = a->game.live();
+            const GameState end = player.game.live();
             for (size_t r = 0; r < end.rule_stage.size(); ++r) if (end.rule_stage[r]) stages.insert(static_cast<int>(r));
         }
     // Chaque règle : la question, puis de quoi faire changer la réponse, étape par étape
@@ -719,15 +635,14 @@ int check_talks(const Pack& pack, const std::filesystem::path& dir, int part, in
                         s.note_key[k] = static_cast<int16_t>(path[k].key);
                         s.note_reply[k] = static_cast<int16_t>(path[k].said);
                     }
-                auto a = std::make_unique<Player>(pack, dir, s, true, true), b = std::make_unique<Player>(pack, dir, s, false, true);
-                const std::array<Player*, 2> both{a.get(), b.get()};
-                auto click = [&](int x, int y) { for (auto* p : both) p->click(x, y, 5); };
+                Player player(pack, dir, s, {book, "regle" + std::to_string(rule) + "." + std::to_string(full), bad}, true);
+                auto click = [&](int x, int y) { player.click(x, y, 5); };
                 auto title = [&](int k) { return t.word(0x10E, 2 * k) + 5; };
                 auto argue = [&](int k) {
                     click(title(2), 6);
                     click(title(2), 12 * k + 6);
                 };
-                auto wait = [&](int k) { for (auto* p : both) p->run(k); };
+                auto wait = [&](int k) { player.run(k); };
                 auto ask = [&]() {
                     click(title(1), 6);
                     const int k = q <= 3 ? q - 1 : q == 4 ? 4 + item : item < 2 ? 13 + item : 3;
@@ -738,56 +653,51 @@ int check_talks(const Pack& pack, const std::filesystem::path& dir, int part, in
                     } else if (k == 3) click(0x72 + 60, 8 * item + 0x10 + 4);
                     wait(10);
                 };
-                auto same = [&](const std::string& after) {
+                auto note = [&](const std::string& after) {
                     ++done;
-                    if (a->game.talk().text > 0) replies.insert({person, a->game.talk().text});
-                    const std::string diff = differences(*a, *b), talk_a = talk_of(*a), talk_b = talk_of(*b);
+                    if (player.game.talk().text > 0) replies.insert({person, player.game.talk().text});
+                    observe(player, after, true);
                     if (const char* f = std::getenv("MAUPITI_SUITES")) {        // vue après chaque geste
                         Screen shot;
-                        a->game.render(shot);
+                        player.game.render(shot);
                         shot.save_bmp(std::string(f) + "_" + std::to_string(rule) + "_" + std::to_string(done) + ".bmp");
-                        std::printf("règle %d, %s : %s\n", rule, after.c_str(), talk_a.c_str());
+                        std::printf("règle %d, %s\n", rule, after.c_str());
                     }
-                    if (diff.empty() && talk_a == talk_b) return true;
-                    ++bad;
-                    std::printf("règle %d, personnage %d question %d.%d, %s :%s\n    %s\n    %s\n", rule, person, q, item, after.c_str(), diff.c_str(),
-                                talk_a.c_str(), talk_b.c_str());
-                    return false;
                 };
-                if (!a->game.talk().active) {
+                if (!player.game.talk().active) {
                     const auto name = t.person_click(person), menu = t.question_click();
                     click(name[0], name[1]);
                     click(menu[0], menu[1]);
                 }
                 wait(14);
-                if (const auto& k = a->game.talk(); !k.active || k.person != person) {     // l'occupant de la chambre parle à sa place
+                if (const auto& k = player.game.talk(); !k.active || k.person != person) {     // l'occupant de la chambre parle à sa place
                     ++absent;
                     std::printf("règle %d : dans le lieu %d à %s, le personnage %d parle au lieu du %d\n", rule, room, GameTime{h, 2}.str().c_str(),
                                 k.active ? k.person : -1, person);
-                    same("aborder");
+                    note("aborder");
                     continue;
                 }
                 ++rules;
-                bool ok = same("aborder");
-                if (ok) { ask(); ok = same("question"); }
-                const auto& asked = a->game.talk();
+                note("aborder");
+                ask();
+                note("question");
+                const auto& asked = player.game.talk();
                 if (asked.question != q || asked.item != item) std::printf("règle %d : question %d.%d au lieu de %d.%d\n", rule, asked.question, asked.item, q, item);
-                for (int k = 0; ok && k < static_cast<int>(path.size()); ++k) {
+                for (int k = 0; k < static_cast<int>(path.size()); ++k) {
                     int tries = 0;
-                    while (ok && a->game.live().rule_stage[rule] == k && tries++ < 6) {
+                    while (player.game.live().rule_stage[rule] == k && tries++ < 6) {
                         if (path[k].type) { argue(2); click(0x91 + 15 * k + 4, 0x56); }
                         else if (tries % 2) argue(7);
-                        else { argue(6); for (int i = 0; i < 40; ++i) for (auto* p : both) p->click(0xA0 + 20, 0x5E, 3); click(0xBE + 20, 0x72); }
+                        else { argue(6); for (int i = 0; i < 40; ++i) player.click(0xA0 + 20, 0x5E, 3); click(0xBE + 20, 0x72); }
                         wait(10);
-                        ok = same("étape " + std::to_string(k) + ", essai " + std::to_string(tries));
-                        for (auto* p : both) { GameState g = p->game.live(); g.energy = 99; p->game.set_live(g); }
+                        note("étape " + std::to_string(k) + ", essai " + std::to_string(tries));
+                        GameState g = player.game.live(); g.energy = 99; player.game.set_live(g);
                     }
-                    if (!ok) break;
-                    if (a->game.live().rule_stage[rule] == k) { std::printf("règle %d : étape %d non franchie, type %d clé %d (%d.%d) contrainte %d ; note %d.%d\n", rule, k, path[k].type, path[k].key, q, full, path[k].pressure, a->game.live().note_type[k], a->game.live().note_key[k]); break; }
+                    if (player.game.live().rule_stage[rule] == k) { std::printf("règle %d : étape %d non franchie, type %d clé %d (%d.%d) contrainte %d ; note %d.%d\n", rule, k, path[k].type, path[k].key, q, full, path[k].pressure, player.game.live().note_type[k], player.game.live().note_key[k]); break; }
                     ++steps;
                     stages.insert(rule);
                     ask();
-                    ok = same("étape " + std::to_string(k) + ", question reposée");
+                    note("étape " + std::to_string(k) + ", question reposée");
                 }
             }
     std::printf("part %d/%d : %d échanges en %d interrogatoires (%d non commencés), %d différents ; %zu répliques, %d visites, %d règles (%d absents), %d étapes ;", part, parts,
@@ -809,52 +719,49 @@ int check_ends(const Pack& pack, const std::filesystem::path& dir, int part, int
     std::map<std::string, int> kinds;
     std::map<int, int> endings;                     // textes de fin affichés
     std::set<int> questions;
+    PrintBook book("fins");
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     const int action = t.word(0xF3, 4) + 10;
 
-    struct Pair {
-        std::unique_ptr<Player> a, b;
+    struct Scene {
+        std::unique_ptr<Player> player;
         std::string name;
         int step = 0;
-        void click(int x, int y, int button = 1) { for (Player* p : {a.get(), b.get()}) p->click(x, y, 14, button); }
-        void wait(int slices) { for (Player* p : {a.get(), b.get()}) p->run(slices); }
+        void click(int x, int y, int button = 1) { player->click(x, y, 14, button); }
+        void wait(int slices) { player->run(slices); }
         void set(int at, int v) {
-            for (Player* p : {a.get(), b.get()}) p->game.host().cpu().wb(p->game.host().zone() - 0x166 + static_cast<uint32_t>(at), static_cast<uint8_t>(v));
+            player->game.host().memory().wb(player->game.host().zone() - 0x166 + static_cast<uint32_t>(at), static_cast<uint8_t>(v));
         }
     };
-    auto same = [&](Pair& p, const std::string& what) {
+    auto note = [&](Scene& p, const std::string& what) {
         ++done;
         ++p.step;
-        const std::string diff = differences(*p.a, *p.b), ta = talk_of(*p.a), tb = talk_of(*p.b);
+        observe(*p.player, what, true);
         if (const char* f = std::getenv("MAUPITI_SUITES")) {
             Screen shot;
-            p.b->game.render(shot);
+            p.player->game.render(shot);
             shot.save_bmp(std::string(f) + "_" + std::to_string(p.step) + ".bmp");
-            std::printf("%s, %d %s : lieu %d à %s\n", p.name.c_str(), p.step, what.c_str(), p.b->game.live().room, p.b->game.live().time().str().c_str());
+            std::printf("%s, %d %s : lieu %d à %s\n", p.name.c_str(), p.step, what.c_str(), p.player->game.live().room, p.player->game.live().time().str().c_str());
         }
-        if (diff.empty() && ta == tb) return true;
-        ++bad;
-        std::printf("%s, %s (%d) :%s\n    %s\n    %s\n", p.name.c_str(), what.c_str(), p.step, diff.c_str(), ta.c_str(), tb.c_str());
-        std::fflush(stdout);
-        return false;
     };
-    auto pair = [&](const std::string& name, const GameState& s) {
+    auto open = [&](const std::string& name, const GameState& s) {
         ++kinds[name.substr(0, name.find(' '))];
-        return Pair{std::make_unique<Player>(pack, dir, s, true), std::make_unique<Player>(pack, dir, s, false), name};
+        std::string key = name.substr(0, name.find(' ')) + "." + std::to_string(n - 1);
+        return Scene{std::make_unique<Player>(pack, dir, s, Player::Kept{book, std::move(key), bad}), name};
     };
     // texte de la fin en cours, puis clic : réveil, ou nouvelle partie
-    auto finish = [&](Pair& p) {
-        ++endings[p.a->var(0x76)];
+    auto finish = [&](Scene& p) {
+        ++endings[p.player->var(0x76)];
         p.wait(20);
-        if (!same(p, "écran de fin")) return;
+        note(p, "écran de fin");
         p.click(150, 100);
         p.wait(20);
-        for (Player* q : {p.a.get(), p.b.get()}) q->leave_talk();
-        if (!same(p, "ensuite")) return;
+        p.player->leave_talk();
+        note(p, "ensuite");
         p.click(action, 6);                         // le jeu répond : « observer »
         p.click(210, 18);
         p.click(150, 100);
-        same(p, "observer");
+        note(p, "observer");
     };
     auto mine = [&]() { return n++ % parts == part; };
 
@@ -935,16 +842,17 @@ int check_ends(const Pack& pack, const std::filesystem::path& dir, int part, int
         if (!mine()) continue;
         std::mt19937 rng(static_cast<unsigned>(k));
         GameState s = start_of(pack, {30, 0, 56 + k % 2, false});
-        Pair p = pair("questionnaire " + std::to_string(k), s);
-        bool ok = solve({p.a.get(), p.b.get()}, [&](int step) { return same(p, "bénitiers, geste " + std::to_string(step)); }), right = true;
+        Scene p = open("questionnaire " + std::to_string(k), s);
+        const bool ok = solve({p.player.get()}, [&](int step) { note(p, "bénitiers, geste " + std::to_string(step)); return true; });
+        bool right = true;
         if (!ok) { ++bad; std::printf("questionnaire %d : la solution du guide échoue\n", k); continue; }
         p.wait(20);
-        ok = same(p, "la grille");
+        note(p, "la grille");
         p.click(150, 100);                          // consigne
         for (int question : t.quiz())
-            while (ok && question >= 0) {
+            while (question >= 0) {
                 questions.insert(question);
-                ok = same(p, "question " + std::to_string(question));
+                note(p, "question " + std::to_string(question));
                 const auto q = t.quiz_question(question);
                 const int count = static_cast<int>(q.answers.size());
                 const bool wrong = k < 24 ? k && static_cast<int>(rng() % 20) < k : reach[static_cast<size_t>(k - 24)].second.count(question) > 0;
@@ -954,20 +862,19 @@ int check_ends(const Pack& pack, const std::filesystem::path& dir, int part, int
                 right &= answer == q.right;
                 question = answer == q.right ? q.if_right : q.if_wrong;
             }
-        if (!ok) continue;
-        if (!same(p, right ? "lettre" : "verdict")) continue;
+        note(p, right ? "lettre" : "verdict");
         p.click(150, 100);
         p.wait(20);
-        if (!same(p, right ? "épilogue" : "retour")) continue;
+        note(p, right ? "épilogue" : "retour");
         if (right) continue;                        // l'original s'arrête là : il attend qu'on éteigne la machine
         p.click(action, 6);
         p.click(210, 18);
         p.click(150, 100);
-        same(p, "observer");
+        note(p, "observer");
     }
     if (mine()) {                                   // après la victoire, une nouvelle partie
         GameState s = start_of(pack, {30, 0, 56, false});
-        Player p(pack, dir, s, false);
+        Player p(pack, dir, s, {book, "victoire", bad});
         solve({&p}, [](int) { return true; });
         p.click(150, 100, 20);
         for (int question : t.quiz())
@@ -992,26 +899,25 @@ int check_ends(const Pack& pack, const std::filesystem::path& dir, int part, int
         GameState s = start_of(pack, {2, 0, hour, false});
         s.bag.fill(-1);
         if (k % 13 == 12) s.threat = -1;
-        Pair p = pair("piano " + std::to_string(k) + " à " + GameTime{hour, 2}.str(), s);
+        Scene p = open("piano " + std::to_string(k) + " à " + GameTime{hour, 2}.str(), s);
         if (k % 5) p.set(0x139, 1);
-        for (Player* q : {p.a.get(), p.b.get()}) { GameState g = q->game.live(); g.hand = static_cast<int16_t>(coin); q->game.set_live(g); }
+        GameState g = p.player->game.live(); g.hand = static_cast<int16_t>(coin); p.player->game.set_live(g);
         const auto zones = t.zones(2, false);
         p.click(action, 6);
         p.click(100, 12 * 7 + 18);
         p.click(zones[0x10][0].x1 + 2, zones[0x10][0].y1 + 2);
         p.wait(10);
-        if (!same(p, "les airs")) continue;
+        note(p, "les airs");
         if (tune < 0) p.click(250, 180);
         else if (tune < 15) p.click(100, 8 * tune + 0x23 + 3);
-        else for (Player* q : {p.a.get(), p.b.get()}) q->let_pass(400);
+        else p.player->let_pass(400);
         p.wait(10);
-        if (!same(p, "air " + std::to_string(tune))) continue;
-        bool ok = true;
-        for (int turn = 0; ok && turn < 16 && !p.a->over(); ++turn) {
-            for (Player* q : {p.a.get(), p.b.get()}) q->let_pass(365);
-            ok = same(p, "plus tard");
+        note(p, "air " + std::to_string(tune));
+        for (int turn = 0; turn < 16 && !p.player->over(); ++turn) {
+            p.player->let_pass(365);
+            note(p, "plus tard");
         }
-        if (ok && p.a->over()) finish(p);
+        if (p.player->over()) finish(p);
     }
     // les dangers : chaque lieu, un peu avant chaque heure dangereuse ; puis l'épuisement, la confiance, le dernier soir
     struct Doom { std::string name; int room, hour; int energy = 99, confidence = 50; };
@@ -1029,15 +935,14 @@ int check_ends(const Pack& pack, const std::filesystem::path& dir, int part, int
         GameState s = start_of(pack, {d.room, 0, d.hour, false});
         s.energy = static_cast<int16_t>(d.energy);
         s.confidence = static_cast<int16_t>(d.confidence);
-        Pair p = pair(d.name + " lieu " + std::to_string(d.room) + " à " + GameTime{d.hour, 2}.str(), s);
-        bool ok = true;
-        for (int turn = 0; ok && turn < 14 && !p.a->var(0x134); ++turn) {
-            const int before = p.a->game.live().room, end = p.a->var(0x76);
-            for (Player* q : {p.a.get(), p.b.get()}) q->let_pass(125);
-            ok = same(p, "attendre");
-            if (p.a->game.live().room != before || p.a->var(0x76) != end) break;
+        Scene p = open(d.name + " lieu " + std::to_string(d.room) + " à " + GameTime{d.hour, 2}.str(), s);
+        for (int turn = 0; turn < 14 && !p.player->var(0x134); ++turn) {
+            const int before = p.player->game.live().room, end = p.player->var(0x76);
+            p.player->let_pass(125);
+            note(p, "attendre");
+            if (p.player->game.live().room != before || p.player->var(0x76) != end) break;
         }
-        if (ok) finish(p);
+        finish(p);
     }
     // le panneau de droite : indices, et quelqu'un qu'on aborde, qu'on suit ou qu'on laisse
     for (int k = 0; k < 36; ++k) {
@@ -1051,22 +956,22 @@ int check_ends(const Pack& pack, const std::filesystem::path& dir, int part, int
         }
         GameState s = start_of(pack, {room, 0, h, false});
         s.clues_shown = static_cast<int16_t>(k * 3);
-        Pair p = pair("panneau " + std::to_string(k), s);
+        Scene p = open("panneau " + std::to_string(k), s);
         const auto name = t.person_click(person), menu = t.question_click();
         p.click(t.word(0xF7, 0) + 6, t.word(0xF7, 4) + 5);
-        if (!same(p, "indices")) continue;
+        note(p, "indices");
         p.click(150, 180);
-        if (!same(p, "indices fermés")) continue;
+        note(p, "indices fermés");
         p.click(name[0], name[1]);
-        if (!same(p, "personnage")) continue;
+        note(p, "personnage");
         if (k % 4 == 0) p.click(30, 150);
         else p.click(menu[0], menu[1] + (k % 4 == 3 ? 12 : 0));
         p.wait(20);
-        if (!same(p, "choix")) continue;
-        for (Player* q : {p.a.get(), p.b.get()}) q->leave_talk();
+        note(p, "choix");
+        p.player->leave_talk();
         p.click(name[0], name[1]);
         p.click(30, 150);
-        same(p, "encore");
+        note(p, "encore");
     }
     std::printf("part %d/%d : %d comparaisons, %d différentes, %zu questions sur %zu ;", part, parts, done, bad, questions.size(), reach.size());
     for (const auto& [what, k] : kinds) std::printf(" %s %d", what.c_str(), k);
@@ -1084,6 +989,7 @@ int check_menus(const Pack& pack, const std::filesystem::path& dir, int part, in
     const LogicTables& t = pack.tables();
     int done = 0, bad = 0, n = 0;
     std::map<std::string, int> kinds;
+    PrintBook book("menus");
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     auto bytes = [](const std::filesystem::path& p) {
         std::ifstream f(p, std::ios::binary);
@@ -1103,50 +1009,49 @@ int check_menus(const Pack& pack, const std::filesystem::path& dir, int part, in
         std::stable_partition(s.bag.begin(), s.bag.end(), [](int o) { return o != -1; });
         s.hand = static_cast<int16_t>(pick(2) ? pick(166) : -1);
         s.money = static_cast<int16_t>(pick(3) ? 5 * pick(80) : 0);
-        Player a(pack, dir, s, true), b(pack, dir, s, false);
-        const std::array<Player*, 2> both{&a, &b};
-        std::string trail;
-        for (int step = 0; step < 24 && !a.over(); ++step) {
+        Player player(pack, dir, s, {book, std::to_string(game), bad});
+        for (int step = 0; step < 24 && !player.over(); ++step) {
             std::string what;
             const int menu = pick(5), x = title[static_cast<size_t>(menu)];
             switch (const int kind = pick(12)) {
             case 0: case 1: case 2:                 // survol d'un titre
                 what = "survoler " + std::to_string(menu);
-                for (Player* p : both) { p->hover(x, 6); }
+                player.hover(x, 6);
                 break;
             case 3: {                               // survol entre deux titres, ou du décor
                 const int at = pick(kScreenW), y = pick(3) ? pick(12) : 12 + pick(180);
                 what = "passer " + std::to_string(at) + "," + std::to_string(y);
-                for (Player* p : both) { p->hover(at, y); }
+                player.hover(at, y);
                 break;
             }
             case 4:                                 // le temps passe, menu ouvert ou non
                 what = "attendre";
-                for (Player* p : both) p->let_pass(20 + 40 * (step % 3));
+                player.let_pass(20 + 40 * (step % 3));
                 break;
             case 5: {                               // clic à côté de la liste
                 what = "cliquer ailleurs";
                 const int at = 4 + pick(250), y = 185 + pick(10);
-                for (Player* p : both) p->click(at, y, 14);
+                player.click(at, y, 14);
                 break;
             }
             case 6:
                 what = "clic droit";
-                for (Player* p : both) p->click(100, 90, 14, 2);
+                player.click(100, 90, 14, 2);
                 break;
             case 7: case 8: {                       // sauvegarder
                 what = "sauvegarder";
-                for (Player* p : both) { p->hover(title[4], 6); p->click(title[4] - 20, 12 + 6, 14); }
-                const auto kept = bytes(b.game.save_file);
-                if (kept.empty() && bytes(a.game.save_file).empty()) { ++kinds["rien à sauver"]; break; }      // le clic a désigné un endroit
-                if (kept.size() != GameState::kAtariSize || kept != bytes(a.game.save_file)) {
+                player.hover(title[4], 6); player.click(title[4] - 20, 12 + 6, 14);
+                const auto kept = bytes(player.game.save_file);
+                if (kept.empty()) { ++kinds["rien à sauver"]; break; }      // le clic a désigné un endroit
+                if (kept.size() != GameState::kAtariSize) {
                     ++bad;
-                    std::printf("partie %d : sauvegardes différentes ou absentes (%zu octets)\n", game, kept.size());
+                    std::printf("partie %d : sauvegarde de %zu octets\n", game, kept.size());
                     break;
                 }
+                player.print.bytes(kept.data(), kept.size());
                 Game resumed(pack, dir, nullptr);   // reprise, comme au lancement du jeu
                 resumed.quick_speech = resumed.clock_stopped = true;
-                resumed.save_file = b.game.save_file;
+                resumed.save_file = player.game.save_file;
                 resumed.start();
                 const auto now = resumed.live().to_atari();
                 std::string where;
@@ -1159,41 +1064,35 @@ int check_menus(const Pack& pack, const std::filesystem::path& dir, int part, in
             case 9: {                               // un titre, puis une ligne (vide ou non)
                 const int row = 1 + pick(8), dx = pick(2) ? -20 : 20;
                 what = "menu " + std::to_string(menu) + " ligne " + std::to_string(row);
-                for (Player* p : both) { p->hover(x, 6); p->click(x + dx, 12 * row + 6, 20); p->click(150, 185, 20); }
+                player.hover(x, 6); player.click(x + dx, 12 * row + 6, 20); player.click(150, 185, 20);
                 break;
             }
             case 10: {                              // panneau de droite
                 const int y = 40 + pick(80);
                 what = "panneau";
-                for (Player* p : both) { p->click(290, y, 14); p->click(150, 185, 20); }
+                player.click(290, y, 14); player.click(150, 185, 20);
                 break;
             }
             default:
                 what = "bords " + std::to_string(kind);
                 const int left = t.word(0xF3, 2 * menu), at = pick(2) ? left + pick(3) - 1 : left + t.word(0xF3, 2 * menu + 1) + pick(3) - 1;
                 const int y = 10 + pick(5);
-                for (Player* p : both) { p->hover(at, y); }
+                player.hover(at, y);
             }
-            for (Player* p : both) p->leave_talk();
+            player.leave_talk();
             ++done;
             ++kinds[what.substr(0, what.find(' '))];
-            trail += " / " + what;
-            for (Player* p : both) p->game.mouse(-1, -1);     // sans le curseur : son animation peut être décalée d'une image
-            const std::string diff = differences(a, b);
+            player.game.mouse(-1, -1);
+            observe(player, what);
             if (const char* f = std::getenv("MAUPITI_SUITES")) {
                 Screen shot;
-                b.game.render(shot);
+                player.game.render(shot);
                 shot.save_bmp(std::string(f) + "_" + std::to_string(game) + "_" + std::to_string(step + 10) + ".bmp");
                 std::printf("%d.%d %s\n", game, step, what.c_str());
             }
-            if (!diff.empty()) {
-                ++bad;
-                std::printf("partie %d, lieu %d :%s :%s\n", game, room, trail.c_str(), diff.c_str());
-                break;
-            }
         }
         std::error_code ec;
-        for (Player* p : both) std::filesystem::remove(p->game.save_file, ec);
+        std::filesystem::remove(player.game.save_file, ec);
     }
     // les anciennes sauvegardes se relisent
     if (part == 0) {
@@ -1215,56 +1114,56 @@ int check_scenes(const Pack& pack, const std::filesystem::path& dir, int part, i
     const LogicTables& t = pack.tables();
     int bad = 0, n = 0;
     std::map<std::string, int> kinds;
+    PrintBook book("lieux");
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     const int action = t.word(0xF3, 4) + 10, self = t.word(0xF3, 6) + 12;
     auto rooms = [&](int k) {                       // k-ième lieu où l'on peut aller
         for (int room = 1;; room = room % LogicTables::kRooms + 1)
             if (!t.zones(room, false).empty() && k-- == 0) return room;
     };
-    struct Two {
-        Player a, b;
+    struct Scene {
+        Player player;
         std::string name;
         int step = 0;
-        Two(const Pack& p, const std::filesystem::path& d, const GameState& s, std::string what) : a(p, d, s, true), b(p, d, s, false), name(std::move(what)) {}
-        void click(int x, int y, int button = 1) { a.click(x, y, 14, button); b.click(x, y, 14, button); }
-        void hover(int x, int y) { a.hover(x, y); b.hover(x, y); }
-        void rest() { for (Player* p : {&a, &b}) { p->leave_talk(); p->game.mouse(-1, -1); } }
+        void click(int x, int y, int button = 1) { player.click(x, y, 14, button); }
+        void rest() { player.leave_talk(); player.game.mouse(-1, -1); }
     };
-    auto same = [&](Two& p, const std::string& what) {
+    auto open = [&](const GameState& s, const std::string& name) {
+        std::string key = name;
+        std::replace(key.begin(), key.end(), ' ', '-');
+        return Scene{{pack, dir, s, {book, key, bad}}, name};
+    };
+    auto note = [&](Scene& p, const std::string& what) {
         ++kinds[what];
         ++p.step;
-        for (Player* q : {&p.a, &p.b}) q->game.mouse(-1, -1);
-        const std::string diff = differences(p.a, p.b);
+        p.player.game.mouse(-1, -1);
+        observe(p.player, what);
         if (const char* f = std::getenv("MAUPITI_SUITES")) {
             Screen shot;
-            p.b.game.render(shot);
+            p.player.game.render(shot);
             std::string file = p.name;
             std::replace(file.begin(), file.end(), ' ', '-');
             shot.save_bmp(std::string(f) + "_" + file + "_" + std::to_string(p.step + 10) + ".bmp");
         }
-        if (diff.empty()) return true;
-        ++bad;
-        std::printf("%s, %s (%d) :%s\n", p.name.c_str(), what.c_str(), p.step, diff.c_str());
-        return false;
     };
     // un document ouvert : pages d'un livre, puis fermeture
-    auto browse = [&](Two& p, int object, unsigned seed) {
+    auto browse = [&](Scene& p, int object, unsigned seed) {
         std::mt19937 rng(seed);
-        if (!same(p, "document")) return false;
+        note(p, "document");
         int pages = 0;
         for (int k = 0, first = 0; k <= t.word(0x13B, 0); first += t.word(0x13D, k++))
             if (t.word(0x13C, k) == object) pages = t.word(0x13D, k);
         auto title = [&](int k) { return t.word(0x14F, 2 * k) + 5; };
         for (int k = 0; pages && k < pages / 2 + 6; ++k) {
-            if (rng() % 5 == 0) p.hover(150, 100);
+            if (rng() % 5 == 0) p.player.hover(150, 100);
             if (rng() % 5 == 0) p.click(150, 100, 2);                   // refait le dernier choix
             else p.click(title(k < pages / 2 + 1 ? 1 : 0), 6);
-            if (!same(p, "page")) return false;
+            note(p, "page");
         }
         if (pages) p.click(title(2), 6);
         else p.click(150, 100);
         p.rest();
-        return same(p, "refermé");
+        note(p, "refermé");
     };
 
     // chaque objet, lu en main ; quelques objets qui ne se lisent pas
@@ -1274,17 +1173,16 @@ int check_scenes(const Pack& pack, const std::filesystem::path& dir, int part, i
             for (int k = 0; k <= t.word(list, 0); ++k) readable |= t.word(list + 1, k) == object;
         if ((!readable && object % 12) || n++ % parts != part) continue;
         const GameState s = start_of(pack, {rooms(object * 7), 0, 30 + object % 60, false});
-        Two p(pack, dir, s, "lire " + std::to_string(object));
-        p.a.hold(object); p.b.hold(object);
+        Scene p = open(s, "lire " + std::to_string(object));
+        p.player.hold(object);
         p.click(self, 6);
         p.click(self + 10, 12 * 3 + 18);
-        if (browse(p, object, static_cast<unsigned>(object))) {
-            p.click(action, 6);
-            p.click(210, 18);                       // observer
-            p.click(150, 190);
-            p.rest();
-            same(p, "ensuite");
-        }
+        browse(p, object, static_cast<unsigned>(object));
+        p.click(action, 6);
+        p.click(210, 18);                       // observer
+        p.click(150, 190);
+        p.rest();
+        note(p, "ensuite");
     }
     // chaque objet posé par terre, montré en grand ; puis lu
     for (int object = 0; object < 202; ++object) {
@@ -1292,22 +1190,22 @@ int check_scenes(const Pack& pack, const std::filesystem::path& dir, int part, i
         const int room = rooms(object * 5);
         GameState s = start_of(pack, {room, 0, 25 + object % 68, false});
         s.ground[static_cast<size_t>(room - 1)] = {static_cast<int16_t>(object), 76, -1, -1, -1};
-        Two p(pack, dir, s, "objet " + std::to_string(object) + " lieu " + std::to_string(room));
+        Scene p = open(s, "objet " + std::to_string(object) + " lieu " + std::to_string(room));
         const int act = t.word(0x10C, 2) + 5;
         p.click(action, 6);
         p.click(100, 12 * 4 + 18);
         p.click(290, 190);
         p.rest();
-        if (!same(p, "objet")) continue;
+        note(p, "objet");
         p.click(act, 6);
         p.click(act + 20, 12 + 6);
-        if (!browse(p, object, static_cast<unsigned>(object))) continue;
+        browse(p, object, static_cast<unsigned>(object));
         p.click(t.word(0x10C, 0) + 5, 6);           // continuer
         p.rest();
-        if (!same(p, "suivant")) continue;
+        note(p, "suivant");
         p.click(t.word(0x10C, 4) + 5, 6);           // arrêter
         p.rest();
-        same(p, "arrêter");
+        note(p, "arrêter");
     }
     // chaque lieu : tel quel, tout ouvert, puis au hasard
     for (int room = 1; room <= LogicTables::kRooms; ++room) {
@@ -1322,21 +1220,22 @@ int check_scenes(const Pack& pack, const std::filesystem::path& dir, int part, i
                 for (auto& o : s.zone_on) o = rng() % 4 != 0;
                 if (rng() % 2) s.ground[static_cast<size_t>(room - 1)][rng() % 5] = 76;
             }
-            Two p(pack, dir, s, "lieu " + std::to_string(room) + " essai " + std::to_string(k));
+            Scene p = open(s, "lieu " + std::to_string(room) + " essai " + std::to_string(k));
             p.rest();
-            if (!same(p, "lieu")) continue;
-            for (Player* q : {&p.a, &p.b}) q->let_pass(300);
+            note(p, "lieu");
+            p.player.let_pass(300);
             p.rest();
-            if (!same(p, "plus tard") || p.a.over()) continue;
+            note(p, "plus tard");
+            if (p.player.over()) continue;
             p.click(self, 6);                       // se cacher, puis se montrer
             p.click(self + 10, 18);
             p.click(130, 100);
             p.rest();
-            if (!same(p, "caché")) continue;
+            note(p, "caché");
             p.click(action, 6);
             p.click(210, 18);
             p.rest();
-            same(p, "montré");
+            note(p, "montré");
         }
     }
     int done = 0;

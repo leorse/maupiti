@@ -1,10 +1,10 @@
 // Démarrage : place des données en mémoire, chargement des tables et de l'interface, cadre, puis une partie après
 // l'autre. Mêmes adresses que la logique d'origine (0xEF3C, 0x2722, 0x86D9), pour que les contrôles les comparent.
 #include "game.hpp"
-#include "logic/legacy.hpp"
+#include "logic/variables.hpp"
 
 namespace maupiti {
-using namespace legacy;
+using namespace vars;
 
 namespace {
 constexpr uint32_t kDataZone = 0x40000;             // premières données ; pointeurs : mot haut, mot bas

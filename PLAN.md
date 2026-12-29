@@ -78,7 +78,6 @@ les graphismes et les sons de la version Atari ST. Détail des services : `docs/
   * Autres écrans de texte à comparer avec l'Atari (menus, panneaux, lettre).
   * Chevauchement dans le menu des questions.
 * **Son**
-  * Services PC 43, 44 et 50 non écrits.
   * Bruitages des autres événements à faire correspondre avec ceux du programme Atari (archive 6).
   * Les bruitages ajoutés restent à vérifier à l'oreille.
 * **Vérifications**
@@ -161,13 +160,13 @@ But : les seules disquettes Atari, sans fichier PC ni émulation (logique 8086, 
   énigmes, dangers, piano, questionnaire et fins (`endings.cpp`), comparés de même ;
   barre de menus (ouverture au survol) et sauvegarde au format Atari (`menus.cpp`), comparés de même ;
   dessin des lieux (`scene.cpp`), documents et messages codés (`documents.cpp`), comparés de même ;
-  démarrage (`startup.cpp`), textes, tables et images lus sur les seules disquettes Atari : le jeu n'a plus besoin de la
-  version PC ni du 8086, gardés pour les contrôles ;
-  pilote de son (`sound_driver.cpp`, `atari_sound.cpp`), comparé au programme 68000 tic par tic, sans différence : le
-  jeu ne contient plus d'émulation active (Musashi et le 8086 ne servent qu'aux contrôles) ;
+  démarrage (`startup.cpp`), textes, tables et images lus sur les seules disquettes Atari ;
+  pilote de son (`sound_driver.cpp`, `atari_sound.cpp`), comparé au programme 68000 tic par tic, sans différence ;
   visage des personnages qui parlent (`face.cpp`), comparé au programme 68000, sans différence, et calé sur les voix ;
   transitions d'écran (`screen_effect.cpp`), comparées au programme 68000 étape par étape, sans différence ;
   pauses du jeu et cadence de l'horloge relevées dans le programme Atari ;
   voix d'origine (synthèse par phonèmes), comparées échantillon par échantillon, sans différence ;
   animations des décors, à l'heure et sur action du joueur, comparées au programme 68000 trame par trame, sans différence.
-* **Reste** : retrait des émulateurs et des fichiers PC (contrôles compris).
+  retrait des émulateurs (8086, Musashi, unicorn), de la lecture de la version PC et de ses outils ; les contrôles
+  comparent désormais le jeu à des empreintes relevées juste avant (`engine/controles/`, docs/architecture.md § 18).
+* **Plus tard** : écran de choix du mode au lancement (voix d'origine ou améliorées…).

@@ -1,5 +1,5 @@
-// Contrôle des déplacements réécrits : chaque trajet est joué deux fois, avec la fonction de la logique d'origine
-// puis avec travel.cpp ; les variables du jeu et l'image doivent être identiques. Disparaîtra avec l'émulateur.
+// Contrôles de la partie : trajets, actions, interrogatoires, fins, menus… sont rejoués avec les mêmes tirages, et les
+// variables du jeu et l'image, après chaque geste, comparées à leurs empreintes (prints.hpp).
 #pragma once
 
 #include <filesystem>

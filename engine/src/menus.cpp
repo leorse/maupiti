@@ -5,11 +5,11 @@
 #include <fstream>
 
 #include "game.hpp"
-#include "logic/legacy.hpp"
+#include "logic/variables.hpp"
 
 namespace maupiti {
 
-using namespace legacy;
+using namespace vars;
 
 namespace {
 constexpr int kBarHeight = 12, kRow = 12;
@@ -199,7 +199,7 @@ logic::Task<> Game::main_menu() {
             resume_time();
         }
         set_ds16(kMenu, menu);
-        if (!line && !ds8(kEnd) && !busy()) co_await bridge_.next_slice();
+        if (!line && !ds8(kEnd) && !busy()) co_await runner_.next_slice();
     } while (!line && !ds8(kEnd) && !busy());
 
     set_ds16(kMenuLine, line);

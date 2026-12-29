@@ -13,8 +13,8 @@
 #include <vector>
 
 #include "face.hpp"
-#include "logic/bridge.hpp"
 #include "logic/host.hpp"
+#include "logic/task.hpp"
 #include "pack.hpp"
 #include "screen.hpp"
 #include "screen_effect.hpp"
@@ -42,7 +42,7 @@ public:
     // état du jeu (DS:0x166, mots little-endian) : lieu, demi-heure (GameTime), pas de 5 minutes, forme
     std::array<int, 4> state() {
         std::array<int, 4> s{};
-        for (int i = 0; i < 4; ++i) s[i] = host_.cpu().rw(host_.zone() + 2 * i);
+        for (int i = 0; i < 4; ++i) s[i] = host_.memory().rw(host_.zone() + 2 * i);
         return s;
     }
     // voix : réplique k (texte 1138 + k) avec les paramètres du service 30 (hauteur…)
@@ -66,8 +66,6 @@ public:
     std::vector<Summon> summons;                    // personnages convoqués (avant start())
     int interrogate = -1;                           // personne à interroger dès que possible (présente dans le lieu)
     bool clock_stopped = false;                     // le temps ne s'écoule plus
-    bool original_logic = false;                    // contrôles : la logique d'origine joue (avant start())
-    static inline std::filesystem::path reference;  // contrôles : MAUPITI1.EXE de la version PC
     bool transitions = true;                        // faux : écrans montrés d'un coup (contrôles)
     bool original_voice = false;                    // voix de synthèse de l'Atari (on_voice la joue), sinon enregistrée
     bool quick_speech = false;                      // contrôles : n'attend pas la fin des répliques
@@ -84,9 +82,6 @@ public:
 
 private:
     Talk talk_;
-    void on_wait(uint16_t where, uint32_t frame);
-    void read_talk(uint32_t frame);
-    void find_talk();
 
     // --- dessin des lieux (scene.cpp) ---
     // groupes de textes : décalage dans la table des longueurs
@@ -329,11 +324,11 @@ private:
     bool draw_jar(int zone);
     // variables de la logique d'origine (décalage dans son segment de données)
     uint32_t ds(int at) const { return host_.zone() - 0x166 + static_cast<uint32_t>(at); }
-    uint8_t ds8(int at) { return host_.cpu().rb(ds(at)); }
-    int ds16(int at) { return static_cast<int16_t>(host_.cpu().rw(ds(at))); }
-    void set_ds8(int at, int v) { host_.cpu().wb(ds(at), static_cast<uint8_t>(v)); }
-    void set_ds16(int at, int v) { host_.cpu().ww(ds(at), static_cast<uint16_t>(v)); }
-    uint32_t ds32(int at) { return host_.cpu().rw(ds(at)) | static_cast<uint32_t>(host_.cpu().rw(ds(at + 2))) << 16; }
+    uint8_t ds8(int at) { return host_.memory().rb(ds(at)); }
+    int ds16(int at) { return static_cast<int16_t>(host_.memory().rw(ds(at))); }
+    void set_ds8(int at, int v) { host_.memory().wb(ds(at), static_cast<uint8_t>(v)); }
+    void set_ds16(int at, int v) { host_.memory().ww(ds(at), static_cast<uint16_t>(v)); }
+    uint32_t ds32(int at) { return host_.memory().rw(ds(at)) | static_cast<uint32_t>(host_.memory().rw(ds(at + 2))) << 16; }
     void set_ds32(int at, uint32_t v) { set_ds16(at, lo(v)); set_ds16(at + 2, hi(v)); }
     static int hi(uint32_t a) { return static_cast<int>(a >> 16); }
     static int lo(uint32_t a) { return static_cast<int>(a & 0xFFFF); }
@@ -387,7 +382,7 @@ private:
 
     const Pack& pack_;
     logic::Host host_;
-    logic::Bridge bridge_{host_};
+    logic::Runner runner_;
     AtariMusic* music_;
     std::filesystem::path atari_dir_;
     bool ok_ = false;
@@ -487,7 +482,7 @@ private:
     bool anim_step(AnimRun& run);                   // vrai si l'image affichée change
     bool anim_block_shown(const AnimRun& run, int y, int bx) const;   // bloc de 16 pixels où superposer l'image
     std::map<uint32_t, Loaded> loaded_;
-    std::map<int, int> room_of_resource_;           // ressource décor -> lieu du paquet (lieux.txt)
+    std::map<int, int> room_of_resource_;           // ressource décor -> lieu du paquet
     int current_room_ = -1;
     int current_room_res_ = -1;                     // ressource PC du décor courant (service 24)
     // musique (services 45, 47, 48) : comme le moteur Atari ($BA48, $B88C)
@@ -514,7 +509,6 @@ private:
     int expressions_ = -1;                          // suite d'expressions de la réplique qui vient ; -1 : le visage ne bouge pas
     int face_shown_ = 0;
     uint64_t clock_ms_ = 0, speak_start_ = 0, speak_min_ = 1500;
-    int last_res_ = -1;                             // dernière ressource chargée
     uint32_t pal_mem_ = 0;                          // palette courante de la logique (adresse, service 42)
     uint32_t text_table_ = 0;                       // adresse de la table des longueurs des textes
     int text_base(uint32_t entry) const {           // n° du premier texte du groupe désigné par une entrée

@@ -4,7 +4,7 @@
 À lancer dans l'environnement Qwen (voir generer_voix.bat) :
     third_party\\tts\\qwen\\Scripts\\python tools\\tts\\generate_characters.py [options]
 
-Entrées : out/pc/texts.json, voix/repliques.json (tools/emu/attribution.py),
+Entrées : out/textes.json, voix/repliques.json,
           tools/tts/personnages.json (voix), tools/tts/lexique.json (prononciation).
 Sortie  : voix/personnages/<id>_<nom>/<réplique>.ogg   (OGG Vorbis, un fichier par couple personnage/réplique, versionné)
           voix/manifest.json                              (reprise : seuls les fichiers manquants ou modifiés sont refaits)
@@ -202,7 +202,7 @@ def main() -> int:
     ref_text = cfg["texte_de_reference"]
     lexique = {k: v for k, v in json.load(open(os.path.join(HERE, "lexique.json"), encoding="utf-8")).items()
                if not k.startswith("_")}
-    texts = [t["text"] for t in json.load(open(os.path.join(ROOT, "out", "pc", "texts.json"), encoding="utf-8"))]
+    texts = [t["text"] for t in json.load(open(os.path.join(ROOT, "out", "textes.json"), encoding="utf-8"))]
     speakers = json.load(open(os.path.join(ROOT, "voix", "repliques.json"), encoding="utf-8"))
     manifest = json.load(open(MANIFEST, encoding="utf-8")) if os.path.exists(MANIFEST) else {}
 

@@ -7,7 +7,7 @@
   - débit : caractères par seconde.
 
 Usage (dans un environnement avec torch + transformers, ex. third_party/tts/qwen) :
-    third_party/tts/qwen/Scripts/python tools/tts/check.py out/pc/texts.json out/pack/voices [--ids 1379-1383]
+    third_party/tts/qwen/Scripts/python tools/tts/check.py out/textes.json out/pack/voices [--ids 1379-1383]
 Écrit out/pack/voices/check.csv et affiche un résumé par variante.
 """
 from __future__ import annotations

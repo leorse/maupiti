@@ -25,19 +25,14 @@ Placer les deux disquettes `.STX` dans `originals/`, sous-dossiers et noms de
 fichiers libres, puis lancer le jeu : il remplit `data/` et n'y touche
 plus tant qu'elle est complète. Options : voir `engine/README.md`.
 
-Les outils d'analyse (`tools/re`, `tools/emu`, `tools/tts`) lisent, eux, les fichiers
-intermédiaires (PNG, JSON…) des scripts Python :
+Les outils Python ne servent pas au jeu. Pour examiner les disquettes (blocs, images PNG, sons WAV) :
 
 ```sh
-# Version PC (dossier contenant maup.exe, G1.CON … G6.CON, MUS.HUF, SND.HUF)
-python tools/extract_pc.py originals/pc out/pc
-
-# Version Atari ST (les deux disquettes .STX)
 python tools/extract_atari.py originals/atari/set1/disk_a.stx originals/atari/set1/disk_b.stx out/atari/set1
+python tools/convert_atari.py out/atari/set1
 ```
 
-Puis `tools/convert_atari.py` (images, sons, correspondance des lieux).
-`tools/build_pack.py` produit l'ancien format de données, que le moteur ne lit plus.
+Pour les outils de voix (`tools/tts`) : `engine/build/maupiti.exe --textes out/textes.json` écrit les textes du jeu.
 
 Documentation : `docs/formats.md` (formats de fichiers),
 `docs/architecture.md` (architecture du jeu d'origine et API du moteur),

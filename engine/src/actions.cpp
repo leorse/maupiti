@@ -5,11 +5,11 @@
 
 #include "game.hpp"
 #include "jukebox.hpp"
-#include "logic/legacy.hpp"
+#include "logic/variables.hpp"
 
 namespace maupiti {
 
-using namespace legacy;
+using namespace vars;
 
 namespace {
 
@@ -66,7 +66,7 @@ logic::Task<> Game::wait_click(bool briefly) {
     while (true) {
         const auto in = host_.read_input();
         if (in.button || (briefly && static_cast<uint16_t>(ticks() - start) > 30)) co_return;
-        co_await bridge_.next_slice();
+        co_await runner_.next_slice();
     }
 }
 

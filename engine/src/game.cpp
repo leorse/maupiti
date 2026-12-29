@@ -1,5 +1,4 @@
 #include "game.hpp"
-#include "logic/legacy.hpp"
 
 #include <optional>
 
@@ -14,16 +13,11 @@
 namespace maupiti {
 
 namespace {
-constexpr uint32_t kDescriptor1 = 0x9FF00;     // descripteurs rendus par les services 1 et 6 (zone libre)
-constexpr uint32_t kDescriptor6 = 0x9FF10;
 constexpr double kTickMs = 2020.0 / 36;        // Host::tick ajoute 2 tous les 36 appels ; Atari : toutes les 101 trames ($10646)
-constexpr uint64_t kInstrPerMs = 4000;         // vitesse d'exécution de la logique
 // couleur transparente de la planche des menus et du curseur : 2 pour maup.exe, dans son ordre VGA (bits
 // inversés) ; c'est la couleur 4 dans l'ordre Atari de nos images
 constexpr uint8_t kSkinClear = 4;
 constexpr int kLogicTables = 0x2A;             // ressource des tables de la logique (archive Atari 9)
-// endroits de la logique où elle attend un clic (adresse de retour, voir Host::on_poll)
-constexpr uint16_t kWaitMain = 0xE544, kWaitPerson = 0xDCA5, kWaitTalk = 0x8CB1;
 }  // namespace
 
 Game::Game(const Pack& pack, const std::filesystem::path& pack_dir, AtariMusic* music)
@@ -33,20 +27,6 @@ Game::Game(const Pack& pack, const std::filesystem::path& pack_dir, AtariMusic* 
         atari_map_.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
     }
     if (!host_.ok()) { error_ = host_.error(); return; }
-    host_.on_service = [this](int n, const std::vector<uint16_t>& w) {
-        if (const char* t = std::getenv("MAUPITI_SONS");                 // diagnostic : services du son (all : tous)
-            t && ((n >= 43 && n <= 51) || (t[0] == 'a' && n != 3 && n != 4 && n != 5 && n != 22 && n != 37))) {
-            std::fprintf(stderr, "son %d :", n);
-            for (uint16_t x : w) std::fprintf(stderr, " %04X", x);
-            std::fputc(10, stderr);
-        }
-        if (n != 2) return service(n, w);
-        // menus : maup.exe les dessine aussi directement à l'écran (pas de recopie ensuite)
-        dirty_ = {kScreenW, kScreenH, -1, -1};
-        const uint32_t r = service(n, w);
-        if (dirty_[2] >= 0) flip(dirty_[0], dirty_[1], dirty_[2], dirty_[3]);
-        return r;
-    };
     host_.on_load = [this](int id, int sub, uint32_t dest, uint32_t size) {
         // un nouveau bloc remplace ceux qu'il recouvre
         for (auto it = loaded_.begin(); it != loaded_.end();)
@@ -54,28 +34,15 @@ Game::Game(const Pack& pack, const std::filesystem::path& pack_dir, AtariMusic* 
         loaded_[dest] = {id, sub, size};
         if (id == 0x28 && sub == 0) text_table_ = dest;   // table des longueurs des textes (base des n°)
         if (id == kLogicTables) summon_in_tables(dest, size);
-        last_res_ = id;                                     // [0x65F] de maup.exe : dernière ressource chargée
     };
-    host_.new_game = [this]() { return (from ? *from : pack_.start_state()).to_logic(); };
-    host_.on_poll = [this](uint16_t where, uint32_t frame) { on_wait(where, frame); };
-    host_.tick_per_read = false;
     patterns_ = EffectPatterns(atari_dir_);
     ok_ = true;
 }
 
 bool Game::start() {
     if (!ok_) return false;
-    if (!original_logic) {
-        bridge_.run(run_game());
-        bridge_.step();                             // jusqu'à l'écran de départ
-        return true;
-    }
-    if (!host_.load_reference(reference)) { error_ = host_.error(); return false; }
-    // bruitages que la version PC ignore : l'Atari les joue
-    bridge_.fill_stub(legacy::kBankSound, [this](int n) { bank_sound(n); });
-    bridge_.fill_stub(legacy::kEffectSound, [this](int n) { effect_sound(n); });
-    if (!host_.boot()) { error_ = host_.error(); return false; }
-    host_.run_slice(20'000'000);
+    runner_.run(run_game());
+    runner_.step();                                 // jusqu'à l'écran de départ
     return true;
 }
 
@@ -131,20 +98,19 @@ void Game::update(uint32_t elapsed_ms) {
         lips_.stop();
         show_face(0);
     }
-    if (original_logic) host_.run_slice(static_cast<uint64_t>(std::min<uint32_t>(elapsed_ms, 100)) * kInstrPerMs);
-    else bridge_.step();
+    runner_.step();
 }
 
 void Game::click(int x, int y, int button) { host_.click(x, y, button); }
 
 GameState Game::live() {
-    const auto& m = host_.cpu().mem;
+    const auto& m = host_.memory().mem;
     return GameState::from_logic(std::span(m).subspan(host_.zone(), GameState::kLogicSize));
 }
 
 void Game::set_live(const GameState& s) {
     const auto d = s.to_logic();                    // les derniers octets n'appartiennent pas à GameState
-    std::copy(d.begin(), d.begin() + 0x99B, host_.cpu().mem.begin() + host_.zone());
+    std::copy(d.begin(), d.begin() + 0x99B, host_.memory().mem.begin() + host_.zone());
 }
 
 // Convocations du mode de test : le personnage est dans ce lieu à cette demi-heure (table horaire de la logique)
@@ -153,52 +119,8 @@ void Game::summon_in_tables(uint32_t dest, uint32_t size) {
     if (host_.be16(base) != 516 * 2) base += 8;
     if (host_.be16(base) != 516 * 2 || size < 0x1000) return;
     for (const auto& s : summons)
-        host_.cpu().wb(base + host_.be16(base) + (s.half_hour - GameTime::kFirst) * LogicTables::kPersons + s.person,
+        host_.memory().wb(base + host_.be16(base) + (s.half_hour - GameTime::kFirst) * LogicTables::kPersons + s.person,
                        static_cast<uint8_t>(s.room));
-}
-
-// Écran d'interrogatoire (0x8A43) : paramètres dans son cadre de pile
-void Game::read_talk(uint32_t frame) {
-    auto& cpu = host_.cpu();
-    auto arg = [&](int k) { return static_cast<int16_t>(cpu.rw(frame + k)); };
-    talk_.active = true;
-    talk_.person = arg(0x16);
-    talk_.question = arg(0x1A);
-    talk_.item = arg(0x18);
-    if (talk_.question >= 1 && talk_.question <= 5) talk_.item %= LogicTables::kStride[talk_.question];
-    talk_.text = arg(0x1C) > 0 ? 1137 + arg(0x1C) : -1;         // -1 : il se tait
-    talk_.mood = arg(0x10);
-    const uint32_t soothed = x86::Cpu::lin(static_cast<uint16_t>(arg(0x0A)), static_cast<uint16_t>(arg(0x08)));
-    talk_.refuses = arg(0x12) != 0 && talk_.mood > 3 && static_cast<int16_t>(cpu.rw(soothed)) < 0x3E7;
-    talk_.pressure = static_cast<int16_t>(cpu.rw(host_.zone() - 0x166 + 0x88));
-}
-
-// Réplique en cours de diction : la logique attend sa fin dans 0x1773, appelé par l'écran d'interrogatoire ;
-// on remonte les cadres jusqu'à lui pour afficher la question sans attendre
-void Game::find_talk() {
-    auto& cpu = host_.cpu();
-    const uint16_t ss = cpu.s[x86::SS];
-    auto word = [&](int at) { return cpu.rw(x86::Cpu::lin(ss, static_cast<uint16_t>(at))); };
-    uint16_t bp = cpu.r[x86::BP];
-    for (int k = 0; k < 8; ++k) {
-        const uint16_t back = word(bp + 2), up = word(bp);     // appel proche
-        if (back > 0x8C02 && back <= 0x8C58) return read_talk(x86::Cpu::lin(ss, up));
-        if (up <= bp) return;
-        bp = up;
-    }
-}
-
-void Game::on_wait(uint16_t where, uint32_t frame) {
-    if (where == kWaitTalk) read_talk(frame);
-    // mode de test : interroger quelqu'un, comme un joueur qui clique sur son nom puis sur « Interroger »
-    if (interrogate >= 0 && where == kWaitMain && host_.idle()) {
-        const auto at = pack_.tables().person_click(interrogate);
-        host_.click(at[0], at[1]);
-    } else if (interrogate >= 0 && where == kWaitPerson) {
-        const auto at = pack_.tables().question_click();
-        host_.click(at[0], at[1]);
-        interrogate = -1;
-    }
 }
 
 const Game::Loaded* Game::loaded_at(uint32_t addr, uint32_t* base) const {
@@ -945,89 +867,14 @@ void Game::glyph_text(const std::vector<uint8_t>& glyphs, int x, int y, int widt
 }
 
 uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
-    auto& cpu = host_.cpu();
-    if (std::getenv("MAUPITI_TRACE") && n != 3 && n != 4 && n != 5 && n != 15 && n != 31 && n != 32 && n != 33) {
+    auto& memory = host_.memory();
+    if (std::getenv("MAUPITI_TRACE")) {
         std::fprintf(stderr, "[%d] t=%llu", n, static_cast<unsigned long long>(clock_ms_));
         for (size_t i = 0; i < w.size() && i < 32; ++i) std::fprintf(stderr, " %04X", w[i]);
         std::fputc(10, stderr);
     }
     auto arg = [&](size_t i) -> int { return i < w.size() ? static_cast<int16_t>(w[i]) : 0; };
     switch (n) {
-    case 1: case 6: {                               // emplacement du n-ième élément d'une table de tailles
-        const int count = arg(0);
-        uint32_t a = ptr(w, 2), sum = 0;
-        const uint32_t d = n == 1 ? kDescriptor1 : kDescriptor6;
-        if (n == 1) {                               // tailles sur un octet ; descripteur de 4 octets
-            for (int k = 0; k < count; ++k) sum += cpu.rb(a++);
-            cpu.wb(d, count ? (sum >> 8) & 0xFF : 0);
-            cpu.wb(d + 1, count ? sum & 0xFF : 0);
-            cpu.wb(d + 2, 0);
-            cpu.wb(d + 3, cpu.rb(a));
-        } else {                                    // tailles sur un mot ; descripteur de 8 octets
-            for (int k = 0; k < count; ++k, a += 2) sum += host_.be16(a);
-            cpu.wb(d, 0);
-            cpu.wb(d + 1, count ? (sum >> 16) & 0xFF : 0);
-            host_.set_be16(d + 2, count ? sum & 0xFFFF : 0);
-            host_.set_be16(d + 4, 0);
-            cpu.wb(d + 6, cpu.rb(a));
-            cpu.wb(d + 7, cpu.rb(a + 1));
-        }
-        return d;
-    }
-    case 2: {                                       // liste de textes (menus), comme maup.exe 0493:1108
-        // n° des textes : octets à w14:w15 + 1, pas de 2 ; nombre w16 ; x w20 ; y w18 ; couleur w24 ; style w12 ;
-        // les w22 premiers éléments sont alignés à droite (finissent en x), les suivants partent de x ;
-        // chaque ligne est une barre de tuiles de 12 pixels (planche du service 23), texte 2 pixels plus bas
-        const uint32_t list = ptr(w, 14);
-        const int count = arg(16), x = arg(20), y = arg(18), right = std::max(0, arg(22));
-        const int style = arg(12) ? 1 : 0;
-        const uint8_t color = static_cast<uint8_t>(arg(24) & 15);
-        if (ptr(w, 6) == 0xFFFFF) {                 // sans table de textes : le nombre w8:w9 (argent du joueur)
-            menu_number(static_cast<int>((static_cast<uint32_t>(w[9]) << 16) | w[8]), x, y, style, color);
-            return 0;
-        }
-        std::vector<int> ids;
-        for (int k = 0; k < count; ++k) ids.push_back(cpu.rb(list + 1 + 2 * k));
-        menu_lines(ids, text_base(ptr(w, 6)) - 1, x, y, right, style, color);
-        return 0;
-    }
-    case 9:                                         // texte (paramètres sur 32 bits : n° à partir de 1)
-        if (std::getenv("MAUPITI_FONT")) {
-            uint32_t base = 0;
-            const Loaded* l = loaded_at(ptr(w, 16), &base);
-            std::fprintf(stderr, "police %05X : bloc %05X ressource %d/%d taille %u\n", ptr(w, 16), base, l ? l->id : -1,
-                         l ? l->sub : -1, l ? l->size : 0);
-        }
-        if (ptr(w, 22) == 0xFFFFF) {                // sans table de textes : le nombre w24 (somme, pourcentage d'indices)
-            if (std::getenv("MAUPITI_DEBUG")) {
-                std::fprintf(stderr, "nombre :");
-                for (const uint16_t v : w) std::fprintf(stderr, " %X", v);
-                std::fprintf(stderr, "\n");
-            }
-            std::vector<uint8_t> digits;
-            for (const char c : std::to_string(w.size() > 25 ? static_cast<int32_t>(static_cast<uint32_t>(w[25]) << 16 | w[24]) : 0))
-                digits.push_back(static_cast<uint8_t>(0x35 + (c - '0')));             // glyphes '0'…'9'
-            glyph_text(digits, arg(14), arg(12), arg(10), arg(4), vga_color(arg(6)), arg(8));
-            // dessiné à l'écran même (DS:0xB4), et non dans l'écran de travail : la somme qu'on propose, à chaque
-            // « Plus » ou « Moins »
-            const uint32_t ds = host_.zone() - 0x166;
-            if (ptr(w, 18) == x86::Cpu::lin(cpu.rw(ds + 0xB6), cpu.rw(ds + 0xB4))) {
-                const int right = arg(4) ? arg(14) + arg(10) : arg(14) + 8 * static_cast<int>(digits.size());
-                flip(arg(14), arg(12), right, arg(12) + 8);
-            }
-            return 0;
-        }
-        // le n° est relatif au groupe désigné par p11 (entrée de la table des longueurs) : répliques = 1138…
-        {   // la version PC écrit les pages en 5 et les carnets en 0, l'Atari en 11 et en 5
-            const bool document = ptr(w, 22) == text_table_ + kEndTexts;
-            const int width = arg(10) + (document && !arg(4) ? 1 : 0);
-            const uint8_t ink = document && arg(6) == 10 ? 11 : document && !arg(4) ? 5 : vga_color(arg(6));
-            text(text_base(ptr(w, 22)) + arg(0) - 1, arg(14), arg(12), width, arg(4), ink, arg(8), arg(1));
-        }
-        // dessiné à l'écran même (DS:0xB4) : nom de l'objet suivant, quand on choisit quoi donner ou montrer
-        if (const uint32_t ds = host_.zone() - 0x166; ptr(w, 18) == x86::Cpu::lin(cpu.rw(ds + 0xB6), cpu.rw(ds + 0xB4)))
-            flip(arg(14), arg(12), arg(14) + arg(10), arg(12) + 8);
-        return 0;
     case 10: {                                      // panneau (maup.exe 0159:0490) : tuiles 16x36 de la planche
         // x w4, y w6, largeur w8 ; w10 = 0 : tuiles gauche (160,0), milieu (144,0), droite (176,0) ;
         // sinon (208,0), (192,0), (224,0) ; couleur transparente comme les menus
@@ -1097,14 +944,14 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
         // w6:w7 = l'image (format Lankhor), calculée par la logique à l'aide du service 6 ; w2, w4 = décalage
         const uint32_t block = ptr(w, 0), desc = ptr(w, 6);
         const uint32_t at = desc;
-        std::vector<uint8_t> data(cpu.mem.begin() + std::min<uint32_t>(at, x86::Cpu::kMemSize),
-                                  cpu.mem.begin() + std::min<uint32_t>(at + 65000, x86::Cpu::kMemSize));
+        std::vector<uint8_t> data(memory.mem.begin() + std::min<uint32_t>(at, logic::Memory::kSize),
+                                  memory.mem.begin() + std::min<uint32_t>(at + 65000, logic::Memory::kSize));
         try {
             // décodeur 0493:0000 : (image, écran, x, y) ; le service lui passe x = w4, y = w2
             const Image im = decode_image(data);
             std::array<uint8_t, 16> colours{};      // table de couleurs du lieu (objets en grand)
             const uint32_t table = ptr(w, 10);
-            for (uint32_t k = 0; table && k < 16; ++k) colours[k] = cpu.rb(table + k) & 15;
+            for (uint32_t k = 0; table && k < 16; ++k) colours[k] = memory.rb(table + k) & 15;
             draw_image(im, arg(4), arg(2), table ? colours.data() : nullptr);
             // élément du décor (porte ouverte, meuble…) : il fait partie de la scène où passent les sprites
             if (const Loaded* l = loaded_at(desc, nullptr); l && l->id == current_room_res_ && l->sub == 1 && scene_.size() == work_.size()) {
@@ -1136,9 +983,9 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
                 uint32_t base = 0;
                 const Loaded* l = loaded_at(block, &base);
                 std::fprintf(stderr, "svc14 bloc %05X (ressource %d/%d) desc %05X [%02X %02X %02X %02X %02X %02X %02X %02X] x %d y %d w8 %05X w10 %05X : %02X %02X %02X %02X\n",
-                             block, l ? l->id : -1, l ? l->sub : -1, desc, cpu.rb(desc), cpu.rb(desc + 1), cpu.rb(desc + 2),
-                             cpu.rb(desc + 3), cpu.rb(desc + 4), cpu.rb(desc + 5), cpu.rb(desc + 6), cpu.rb(desc + 7),
-                             arg(2), arg(4), ptr(w, 8), ptr(w, 10), cpu.rb(at), cpu.rb(at + 1), cpu.rb(at + 2), cpu.rb(at + 3));
+                             block, l ? l->id : -1, l ? l->sub : -1, desc, memory.rb(desc), memory.rb(desc + 1), memory.rb(desc + 2),
+                             memory.rb(desc + 3), memory.rb(desc + 4), memory.rb(desc + 5), memory.rb(desc + 6), memory.rb(desc + 7),
+                             arg(2), arg(4), ptr(w, 8), ptr(w, 10), memory.rb(at), memory.rb(at + 1), memory.rb(at + 2), memory.rb(at + 3));
             }
         }
         if (!block) flip(0x108, 0x6D, 0x13E, 0xB2);   // sans bloc : maup.exe recopie la zone de l'horloge
@@ -1199,7 +1046,6 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
         changed_ = true;
         if (markers_[0].pending && markers_[1].pending) {
             markers_moving_ = true;
-            cpu.stop = true;
         }
         return 0;
     }
@@ -1221,21 +1067,17 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
         Palette p{};
         for (int k = 0; k < 16; ++k) p[k] = host_.be16(ptr(w, 0) + 2 * k);
         start_swoon(arg(2) != 0, p);
-        host_.cpu().stop = true;
         return 0;
     }
     case 44:                                        // air n du piano (Atari $B94C) : banques 14 à 28
         if (music_) { bank_sound(14 + arg(0)); jingle_on_ = true; }
         return 0;
-    case 43: return 0;                              // Atari $101CE : relit une partie enregistrée sur disquette (mise au point)
     case 45:                                        // arrêt de la musique
         sound([](AtariMusic& m) { m.stop(); });
         return 0;
     case 50:                                        // élément mobile du décor (Atari $10EF0)
         toggle_mover(arg(0));
         return 0;
-    case 51:                                        // attentes de la logique PC (contrôles) ; la nôtre : pause et wait_tune
-    case 49: return 0;
     case 41: {                                      // changement d'heure : palette A, B ou C de l'écran (fondu)
         move_with_time(arg(2), arg(4));
         if (pal_set_ok_) { pal_ = lit_palette(pal_set_, current_room_res_, {arg(2), arg(4)}); lit_ = pal_; changed_ = true; }
@@ -1277,8 +1119,6 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
         for (int k = 0; k < 16; ++k) host_.set_be16(dst + 2 * k, pal_[k]);
         return 0;
     }
-    case 35: return save_game();                    // (taille w0, adresse w2:w3 : l'état de la partie)
-    case 11: return load_game();
     case 23:                                        // souris et horloge : enregistrement d'entrée de la logique
         // planche des tuiles de menus : maup.exe copie les 64 premières lignes de l'écran de travail
         std::copy(work_.begin(), work_.begin() + skin_.size(), skin_.begin());
@@ -1290,9 +1130,9 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
         host_.input = ptr(w, 0);
         host_.set_be16(host_.input + 2, 0);
         host_.set_be16(host_.input + 4, 0xFFFC);
-        cpu.wb(host_.input + 0x1A, 0);
-        cpu.wb(host_.input + 0x1B, 0);
-        cpu.wb(host_.input + 0x1C, 0);
+        memory.wb(host_.input + 0x1A, 0);
+        memory.wb(host_.input + 0x1B, 0);
+        memory.wb(host_.input + 0x1C, 0);
         return 0;
     case 24: {                                      // décor : blocs 0 (palettes + image) et 1 (sprites)
         const int id = arg(0);
@@ -1305,7 +1145,7 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
             const Room& r = pack_.rooms()[room];
             pal_set_ = {r.pal_a, r.pal_b, r.image.palette ? *r.image.palette : r.pal_a};
             pal_set_ok_ = true;
-            pal_ = lit_palette(pal_set_, id, {host_.cpu().rw(host_.zone() + 2), host_.cpu().rw(host_.zone() + 4)});
+            pal_ = lit_palette(pal_set_, id, {host_.memory().rw(host_.zone() + 2), host_.memory().rw(host_.zone() + 4)});
             talk_.active = false;
             for (auto& m : markers_) m.shown = false;
             draw_image(r.image, 0, 0);
@@ -1331,11 +1171,11 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
                 const size_t o = static_cast<size_t>(y) * kScreenW + x;
                 if (o + 1 >= work_.size()) { ++m; continue; }
                 if (restore) {
-                    const uint8_t b = cpu.rb(m++);
+                    const uint8_t b = memory.rb(m++);
                     work_[o] = b >> 4;
                     if (x + 1 <= x2) work_[o + 1] = b & 15;
                 } else {
-                    cpu.wb(m++, static_cast<uint8_t>((work_[o] << 4) | (x + 1 <= x2 ? (work_[o + 1] & 15) : 0)));
+                    memory.wb(m++, static_cast<uint8_t>((work_[o] << 4) | (x + 1 <= x2 ? (work_[o + 1] & 15) : 0)));
                 }
             }
         if (restore) changed_ = true;
@@ -1349,7 +1189,6 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
                 if (on_voice) on_voice(w[0] - 1, w);
                 start_lips(w[0], w.size() > 2 ? static_cast<int16_t>(w[2]) : 0);
             });
-            if (original_logic) find_talk();
             // la voix d'origine est bloquante : la logique attend la fin de la réplique (texte affiché)
             speaking_ = true;
             frozen_ = original_voice && !quick_speech;
@@ -1363,12 +1202,7 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
                     speak_min_ = static_cast<uint64_t>(script_->read(w[0], w.size() > 2 ? static_cast<int16_t>(w[2]) : 0, 0).length);
                 }
             }
-            host_.cpu().stop = true;
         }
-        return 0;
-    case 39:                                        // trait
-        line(arg(4), arg(2), arg(8), arg(6), vga_color(arg(0)));
-        if (!ptr(w, 10)) flip(arg(4), arg(2), arg(8), arg(6));
         return 0;
     case 34: {                                      // recoloriage d'un rectangle par table (maup.exe 0493:0E10)
         // x1 w4, y1 w6, x2 w8, y2 w10 ; table de 16 octets à w12:w13. maup.exe encadre la table d'une inversion
@@ -1378,22 +1212,15 @@ uint32_t Game::service(int n, const std::vector<uint16_t>& w) {
         for (int y = std::max(arg(6), 0); y <= std::min(arg(10), kScreenH - 1); ++y)
             for (int x = std::max(arg(4), 0); x <= std::min(arg(8), kScreenW - 1); ++x) {
                 uint8_t& v = work_[static_cast<size_t>(y) * kScreenW + x];
-                v = cpu.rb(table + (v & 15)) & 15;
+                v = memory.rb(table + (v & 15)) & 15;
             }
         if (std::getenv("MAUPITI_DEBUG")) {
             std::fprintf(stderr, "svc34 table :");
-            for (int k = 0; k < 16; ++k) std::fprintf(stderr, " %d", cpu.rb(table + k));
+            for (int k = 0; k < 16; ++k) std::fprintf(stderr, " %d", memory.rb(table + k));
             std::fputc(10, stderr);
         }
         return 0;
     }
-    case 8:                                         // point 2x2 (couleur w0, y w2, x w4) ; sans tampon : à l'écran
-        fill(arg(4), arg(2), arg(4) + 1, arg(2) + 1, vga_color(arg(0)));
-        if (!ptr(w, 6)) flip(arg(4), arg(2), arg(4) + 1, arg(2) + 1);
-        return 0;
-    case 29:                                        // recopie d'un rectangle à l'écran (y2, x2, y1, x1)
-        flip(arg(6), arg(4), arg(2), std::min(arg(0), 199));
-        return 0;
     case 19:                                        // le personnage interrogé prend un coup (Atari $122E6)
         draw_bruise(true);
         return 0;

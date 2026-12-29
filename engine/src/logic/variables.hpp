@@ -1,14 +1,9 @@
-// Ce qui reste de la logique d'origine (MAUPITI1.EXE) dans sa réécriture : l'adresse de départ et celles
-// de ses variables. Disparaîtra avec l'émulateur.
+// Adresses des variables du jeu, celles de la logique d'origine (décalages dans Game::ds).
 #pragma once
 
 #include <cstdint>
 
-namespace maupiti::legacy {
-
-constexpr uint16_t kPlay = 0xEBC8;                  // une partie, du début à la fin : la seule fonction remplacée
-// bruitages vides dans la version PC : l'Atari y joue une banque ($148) ou un bruitage ($144)
-constexpr uint32_t kBankSound = 0x10C3E, kEffectSound = 0x10EA4;
+namespace maupiti::vars {
 
 // variables (DS)
 constexpr int kLastMenu = 0x3E, kMenu = 0x40, kLastMenuLine = 0x42;
@@ -43,4 +38,4 @@ constexpr int kTicks = 0xE0, kBuffer = 0xEC, kLens = 0xF8, kHiddenImage = 0x100,
 constexpr int kGlintImage = 0x110, kGlintX = 0x114, kGlintY = 0x118;
 constexpr int kOpenBase = 0x11C, kClosedBase = 0x120, kPlacedBase = 0x124, kTakenBase = 0x128, kGlintBase = 0x12C;
 
-}  // namespace maupiti::legacy
+}  // namespace maupiti::vars

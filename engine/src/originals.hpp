@@ -1,5 +1,5 @@
 // Lecture des fichiers d'origine du jeu : disquettes Atari ST (.STX, format Lankhor).
-// Portage de tools/maupiti/atari/*.py, tools/re/unlzexe.py ; formats décrits dans
+// Portage de tools/maupiti/atari/*.py ; formats décrits dans
 // docs/formats.md. Toutes les fonctions lèvent std::runtime_error si les données sont incohérentes.
 #pragma once
 
@@ -34,8 +34,5 @@ Archives read_archives(const Disk& disk1, const Disk& disk2);
 
 // Décor d'un lieu : palettes A et B, puis image.
 bool is_room(View data);
-
-// Contrôles seulement : logique de la version PC, à laquelle la réécriture est comparée
-Bytes unlzexe(View exe);                  // exécutable LZEXE 0.91 -> image mémoire
 
 }  // namespace maupiti::originals

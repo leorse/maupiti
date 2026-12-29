@@ -1,4 +1,9 @@
-# Architecture du jeu d'origine (version PC) — étape 4, premier passage
+# Architecture du jeu d'origine
+
+> Notes de rétro-ingénierie, dans l'ordre où elles ont été prises. Les §§ 1 à 11 et 14 décrivent la version PC, qui a servi de
+> point de départ ; le jeu ne lit plus que les disquettes Atari et n'exécute aucun programme d'origine. Les outils cités
+> (`tools/emu`, `tools/re`, `tools/maupiti/pc`, `build_pack.py`), les émulateurs et les contrôles « Musashi » ont été retirés le
+> 29/12/2026 (§ 18) ; ils restent dans l'historique git, au commit `424e1dd`.
 
 ## 1. Deux programmes
 
@@ -393,8 +398,7 @@ encore le décor (`scene_`), et sont coupés pendant `--controle-actions` et `--
 
 ## 14. Moteur hybride : la logique PC exécutée par le moteur (2026-11-22)
 
-> Depuis le 28/12/2026, le jeu n'exécute plus cette logique : elle ne sert qu'aux contrôles (`--controle-…`, `--logique`),
-> depuis `originals/`, et lit les archives Atari (§ 17, Démarrage).
+> Historique : cette logique est entièrement réécrite en C++ (§ 17) et son émulateur a été retiré (§ 18).
 
 Décision (voir PLAN.md) : pour rendre le jeu jouable vite et fidèlement, le moteur exécute la logique
 d'origine de la version PC (`MAUPITI1.EXE` décompressé, Turbo Pascal, 8086) et fournit en C++ les 51
@@ -638,9 +642,6 @@ musique en cours) restent à vérifier.
   diffèrent (352 octets) que par les tailles d'images et quelques couleurs. Textes : longueurs dans l'archive 7, messages dans
   l'archive 8, alphabet dans l'archive 0 (`$13EC9`) ; les 1 589 textes sont identiques à ceux de `G3.CON`. L'ancien moteur
   reprenait l'image PC quand l'image Atari était placée trop loin (meuble du lieu 7, un point au lieu 30) : corrigé.
-* **Logique d'origine** : `game.original_logic` la joue en entier, pour les contrôles seulement ; `MAUPITI1.EXE` est cherché dans
-  `originals/` (`--originals`). Elle lit elle aussi les archives Atari : un accord entre les deux ne prouve donc pas qu'une
-  image est la bonne, il faut regarder les captures.
 * **Décor derrière un portrait ou la carte** : ses animations s'arrêtent (les vagues bougeaient encore par endroits).
 * **Contrôle des menus** : `--controle-menus P/N` : 160 parties de survols, clics, bouton droit et temps qui passe tirés au
   sort ; chaque sauvegarde est comparée puis reprise. L'original lit x puis y : le contrôle déplace la souris en deux temps.
@@ -666,3 +667,14 @@ musique en cours) restent à vérifier.
   déclaration ou contrainte voulue, question reposée. Il compare variables, image, réplique, numéro et hauteur de la voix.
 * **Contrôle des trajets** : `maupiti --controle-trajets P/N` rejoue chaque trajet avec l'original puis avec la réécriture et compare
   les variables et l'image (environ une minute avec sept processus, P de 0 à 6 et N = 7).
+
+## 18. Contrôles sans émulateur (2026-12-29)
+
+Les émulateurs ont été retirés après une dernière comparaison complète avec les programmes d'origine (446 parties). Restaient
+27 trajets sur 614 dont l'image diffère de quelques points, sans variable différente : c'est la phase d'une animation (l'écart
+disparaît en laissant passer 20 ou 45 tranches de plus) ; et un faux écart, le contrôle ayant mis en main un objet 255 qui
+n'existe pas.
+
+Avant le retrait, `--noter` a relevé 6 970 empreintes (FNV-1a de l'état, de l'image et du son : `engine/controles/empreintes.txt`,
+sans donnée du jeu). Le moteur sans émulateur les redonne toutes. Elles détectent un changement ; elles ne prouvent plus la
+fidélité à l'Atari. Pour comparer de nouveau à l'original, reprendre le commit `424e1dd`.

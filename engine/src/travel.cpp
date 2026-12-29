@@ -4,11 +4,11 @@
 #include <algorithm>
 
 #include "game.hpp"
-#include "logic/legacy.hpp"
+#include "logic/variables.hpp"
 
 namespace maupiti {
 
-using namespace legacy;
+using namespace vars;
 
 namespace {
 
@@ -51,7 +51,7 @@ logic::Task<bool> Game::pick_zone(Pick what) {
         co_await clock_and_noises({.hourly = true, .full_dial = true, .shown = true, .energy = true, .energy_shown = true,
                                    .extras = true});
         if (in.button || ds8(kEnd)) break;
-        co_await bridge_.next_slice();
+        co_await runner_.next_slice();
     }
     if (ds8(kEnd)) co_return false;
     if (what == Pick::Lens) { in.x += 6; in.y += 6; }                       // centre de la loupe

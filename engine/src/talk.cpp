@@ -5,11 +5,11 @@
 #include <cstdlib>
 
 #include "game.hpp"
-#include "logic/legacy.hpp"
+#include "logic/variables.hpp"
 
 namespace maupiti {
 
-using namespace legacy;
+using namespace vars;
 
 namespace {
 
@@ -65,7 +65,7 @@ logic::Task<int> Game::pick_line(const std::vector<Line>& lines, int width, int 
         in = host_.read_input();
         if (since != kNoTimeOut && host_.be16(ds32(kTicks)) - since > kPatience) co_return -3;
         if (in.button) break;
-        co_await bridge_.next_slice();
+        co_await runner_.next_slice();
     }
     for (size_t k = 0; k < lines.size(); ++k) {
         const Line& l = lines[k];
@@ -196,7 +196,7 @@ logic::Task<int> Game::pick_amount(int since) {
 // Dit une réplique : texte (sauf sous-titres coupés) et voix ; rend la main quand elle est finie.
 // on_screen : elle vient du personnage affiché, dont le visage s'anime
 logic::Task<> Game::speak(int reply, int person, bool on_screen) {
-    const int voice = host_.cpu().rb(ds32(kVoiceOption)), subtitles = host_.cpu().rb(ds32(kSubtitleOption));
+    const int voice = host_.memory().rb(ds32(kVoiceOption)), subtitles = host_.memory().rb(ds32(kSubtitleOption));
     call_service(22, {});
     Patch behind;
     if (subtitles == 0) {
@@ -209,7 +209,7 @@ logic::Task<> Game::speak(int reply, int person, bool on_screen) {
         expressions_ = on_screen ? expressions : -1;
         const int pitch = kVoicePitch[static_cast<size_t>(person)];
         call_service(30, {pitch < 0 ? -1 : 0, pitch, reply < 0 ? -1 : 0, reply});
-        co_await bridge_.next_slice();              // reprend quand la réplique est finie
+        co_await runner_.next_slice();              // reprend quand la réplique est finie
     } else if (voice == 0xFF && subtitles == 0) {
         co_await pause(250);                        // texte seul : cinq secondes pour le lire
     }
@@ -406,7 +406,7 @@ logic::Task<int> Game::exchange(Exchange& e, int outcome) {
                 co_await speak(kNoAnswer, e.person);
             }
             if (in.button || outcome == kTimeOut) break;
-            co_await bridge_.next_slice();
+            co_await runner_.next_slice();
         }
         if (in.button && ds16(kTitle) == kArgue) put_back(behind, true);
         if (outcome == kTimeOut) break;
